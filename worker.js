@@ -14,7 +14,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname !== "/api/generate") {
-      return new Response("NOVENT AI Backend Online 🚀");
+      return env.ASSETS.fetch(request);
     }
 
     if (request.method !== "POST") {
