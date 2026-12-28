@@ -19,7 +19,8 @@ export default {async fetch(req,env){
  let r;try{r=await env.AI.run(env.AI_MODEL||"@cf/openai/gpt-oss-20b",{messages:[{role:"system",content:system},{role:"user",content:"Create this website:\n"+prompt}],max_tokens:10000,temperature:0.7})}catch(e){console.error("AI model error",e);return fail("NOVENT AI could not reach its model. Check Workers AI binding and model availability.",503)}
  const website=String(r&& (r.response||r.result)||"").replace(/^\x60\x60\x60(?:html)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"").trim();
  if(!/<html/i.test(website)||!/<\/html>/i.test(website))return fail("The AI returned incomplete website code. Try a more specific brief.",502);
- const safeWebsite=website.replace(/href=(["'])(?!https?:|mailto:|tel:|#|javascript:|data:)([^"']+)\\1/gi,(match,quote,target)=>{const clean=target.trim().replace(/^\\.\\//,"").replace(/^\\//,"").replace(/\\.html?$/i,"").replace(/\\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href="+quote+"#"+slug+quote;}).replace(/target=(["'])_top\\1/gi,'target="_self"');
+ const fixLinks=(html)=>html.replace(/href="(?!https?:|mailto:|tel:|#|javascript:|data:)([^"]+)"/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return 'href="#'+slug+'"';}).replace(/href='(?!https?:|mailto:|tel:|#|javascript:|data:)([^']+)'/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href='#"+slug+"'";}).replace(/target="_top"/gi,'target="_self"').replace(/target='_top'/gi,"target='_self'");
+ const safeWebsite=fixLinks(website);
   return json({success:true,website:safeWebsite});
  }
  if(p==="/api/image"){
