@@ -53,7 +53,7 @@ export default {
           ]
         };
         let result;
-        try { result = await env.AI.run(env.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct-fast", input); }
+        try { result = await env.AI.run(env.AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast", input); }
         catch (e) { console.error(e); result = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", input); }
         const html = String(result?.response || "").match(/(<!doctype html|<html)[\s\S]*<\/html>/i)?.[0];
         if (!html) return fail("The AI did not finish the website. Try again with a shorter description.", 502);
