@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NOVENT DIGITAL | Digital, Reimagined.</title>
+<title>NOVENT DIGITAL — Technology Without Limits</title>
 <meta name="description" content="NOVENT DIGITAL creates modern websites and AI-powered digital experiences.">
 
 <style>
@@ -18,7 +18,7 @@ nav{min-height:85px;padding:0 8%;display:flex;align-items:center;justify-content
 .nav-links a:hover{color:#a879ff}
 .nav-button{background:#7025e9;color:white!important;padding:12px 20px;border-radius:7px}
 .menu-toggle{display:none;background:transparent;border:1px solid #49336e;color:white;width:44px;height:42px;border-radius:8px;font-size:25px}
-.hero{min-height:700px;display:flex;align-items:center;padding:100px 8%;background:linear-gradient(90deg,rgba(5,3,20,.96),rgba(5,3,20,.7) 42%,transparent),url("assets/hero.webp") center/cover no-repeat}
+.hero{min-height:700px;display:flex;align-items:center;padding:100px 8%;background:linear-gradient(90deg,rgba(5,3,20,.96),rgba(5,3,20,.7) 42%,transparent),url("assets/hero.png") center/cover no-repeat}
 .hero-content{max-width:590px;width:100%}
 .tag{display:inline-block;color:#c4a5ff;border:1px solid #6633a5;border-radius:30px;padding:10px 17px;font-size:11px;letter-spacing:2px;margin-bottom:28px}
 h1{font-size:clamp(50px,6.5vw,83px);line-height:1.05;letter-spacing:-4px}
@@ -33,7 +33,7 @@ section{padding:100px 8%}
 .section-heading{text-align:center;margin-bottom:55px}
 .section-heading h2{font-size:clamp(32px,4vw,48px);margin-bottom:15px}
 .section-heading p{color:#9693ac;line-height:1.7}
-.services,.contact{background:#090819 url("assets/background.webp") center/cover no-repeat}
+.services,.contact{background:#090819 url("assets/background.png") center/cover no-repeat}
 .service-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
 .service{background:rgba(12,10,31,.9);border:1px solid rgba(151,103,255,.2);padding:35px 28px;border-radius:12px;transition:.3s}
 .service:hover{border-color:#9656ff;transform:translateY(-6px)}
@@ -100,13 +100,14 @@ footer{padding:28px 7%;flex-direction:column;text-align:center}
 <body>
 
 <nav>
-<a href="#home" class="brand"><img src="assets/logo.webp" alt="NOVENT DIGITAL logo"></a>
+<a href="#home" class="brand"><img src="assets/logo.png" alt="NOVENT DIGITAL logo"></a>
 <button class="menu-toggle" id="menuToggle" aria-label="Open navigation menu">☰</button>
 <div class="nav-links" id="navLinks">
 <a href="#home">Home</a>
 <a href="#services">Services</a>
 <a href="#ai">NOVENT AI</a>
 <a href="#clips">NOVENT Clips</a>
+<a href="/admin/dashboard">Admin</a>
 <a href="#contact" class="nav-button">Contact</a>
 </div>
 </nav>
@@ -115,7 +116,7 @@ footer{padding:28px 7%;flex-direction:column;text-align:center}
 <div class="hero-content">
 <div class="tag">WELCOME TO NOVENT DIGITAL</div>
 <h1>Digital,<br><span>Reimagined.</span></h1>
-<p>We build modern websites and digital experiences designed to help businesses move forward. Your next digital chapter starts here.</p>
+<p>We turn ambitious ideas into exceptional digital products. From intelligent websites to custom software, we build technology that moves businesses forward.</p>
 <div class="buttons">
 <a href="#services" class="btn primary">Explore Our Services →</a>
 <a href="#ai" class="btn secondary">Discover NOVENT AI</a>
@@ -171,7 +172,7 @@ footer{padding:28px 7%;flex-direction:column;text-align:center}
 <button class="small-btn" onclick="downloadWebsite()">Download HTML</button>
 <button class="small-btn" onclick="openPreview()">Full Screen</button>
 <button class="small-btn" onclick="toggleCode()">Edit Code</button>
-<button class="small-btn" onclick="publish()">PUBLISH WEBSITE</button>
+<button class="small-btn" onclick="publish()">SUBMIT FOR APPROVAL</button>
 <button class="small-btn" onclick="publish(true)">Unpublish</button>
 </div>
 <textarea id="code" style="display:none;margin-top:12px" aria-label="Website code" oninput="generatedHTML=this.value;document.getElementById('websitePreview').srcdoc=this.value"></textarea>
@@ -331,7 +332,7 @@ try{
 const d=await send("/api/publish",{...site,html:generatedHTML,unpublish});
 site={id:d.id,token:d.token};
 try{localStorage.setItem("noventSite",JSON.stringify(site))}catch(e){}
-if(unpublish)el.textContent="Your website is unpublished.";else showLink("Published:");
+if(unpublish)el.textContent="Your website is unpublished.";else el.textContent="Submitted for admin approval. It will go live after an administrator approves it.";
 }catch(e){el.textContent="Error: "+e.message}
 }
 if(site.id){
