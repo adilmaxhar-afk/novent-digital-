@@ -11,7 +11,6 @@ Separate Cloudflare Worker from the homepage in the repository root.
 
 ## Put it online
     npx wrangler login
-    npx wrangler d1 create novent-ai     # copy the database_id into wrangler.jsonc
     npm run db:remote
     npm run deploy
 

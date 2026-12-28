@@ -12,8 +12,8 @@
     {
       "binding": "DB",
       "database_name": "novent-ai",
-      // Replace with the id printed by: npx wrangler d1 create novent-ai
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // D1 database "novent-ai" (an identifier, not a secret).
+      "database_id": "83c324a1-cc46-42c2-9e81-2341e83ef281",
       "migrations_dir": "migrations"
     }
   ]
