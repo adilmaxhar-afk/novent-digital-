@@ -1,132 +1,39 @@
 import { DurableObject } from "cloudflare:workers";
-
-// Permanent database (SQLite). Created automatically on deploy.
 export class Store extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
-    this.sql = ctx.storage.sql;
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS sites(id TEXT PRIMARY KEY, token TEXT, html TEXT, live INTEGER, updated TEXT);
-      CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, name TEXT, email TEXT, business TEXT, service TEXT, message TEXT, read INTEGER DEFAULT 0, created TEXT)`);
-  }
-  query(q, ...args) { return this.sql.exec(q, ...args).toArray(); }
+ constructor(ctx,env){super(ctx,env);this.sql=ctx.storage.sql;this.sql.exec(`CREATE TABLE IF NOT EXISTS sites(id TEXT PRIMARY KEY,token TEXT,html TEXT,live INTEGER DEFAULT 0,updated TEXT,owner_email TEXT DEFAULT '',title TEXT DEFAULT 'Untitled website'); CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,name TEXT,email TEXT,business TEXT,service TEXT,message TEXT,read INTEGER DEFAULT 0,created TEXT);`);for(const q of ["ALTER TABLE sites ADD COLUMN owner_email TEXT DEFAULT ''","ALTER TABLE sites ADD COLUMN title TEXT DEFAULT 'Untitled website'"])try{this.sql.exec(q)}catch{}}
+ query(q,...a){return this.sql.exec(q,...a).toArray()}
 }
-
-const json = (data, status = 200) => Response.json(data, { status });
-const fail = (error, status = 400) => json({ success: false, error }, status);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const now = () => new Date().toISOString();
-
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    const path = url.pathname;
-    const post = request.method === "POST";
-    const db = () => env.STORE.get(env.STORE.idFromName("main"));
-    const limited = async key => !(await env.LIMITER.limit({ key: key + (request.headers.get("CF-Connecting-IP") || "local") })).success;
-    try {
-      // Block other sites (including published ones) from calling actions
-      if (post && request.headers.get("Origin") && request.headers.get("Origin") !== url.origin) return fail("Not allowed.", 403);
-
-      if (path.startsWith("/admin")) return await admin(request, env, url, db, limited);
-
-      if (path.startsWith("/s/")) {
-        const [site] = await db().query("SELECT html FROM sites WHERE id=? AND live=1", path.slice(3));
-        if (!site) return new Response("Website not found.", { status: 404 });
-        // "sandbox" isolates customer pages from your site and its logins
-        return new Response(site.html, { headers: { "Content-Type": "text/html;charset=utf-8", "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups", "Cache-Control": "no-store" } });
-      }
-
-      if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);
-      if (!post) return fail("POST requests only", 405);
-      if (await limited(path)) return fail("Too many requests. Wait a minute and try again.", 429);
-      const body = await request.json().catch(() => ({}));
-      const text = (k, max) => typeof body[k] === "string" ? body[k].trim().slice(0, max) : "";
-
-      if (path === "/api/generate") {
-        const prompt = text("prompt", 4000);
-        if (!prompt) return fail("Please enter a website description.");
-        const input = {
-          max_tokens: 6000,
-          messages: [
-            { role: "system", content: "You are NOVENT AI. Generate a complete, professional, responsive website in one HTML file with inline CSS and JavaScript. Keep the code compact so it finishes. Return only the HTML, ending with </html>." },
-            { role: "user", content: "Build this website: " + prompt }
-          ]
-        };
-        let result;
-        try { result = await env.AI.run(env.AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast", input); }
-        catch (e) { console.error(e); result = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", input); }
-        const html = String(result?.response || "").match(/(<!doctype html|<html)[\s\S]*<\/html>/i)?.[0];
-        if (!html) return fail("The AI did not finish the website. Try again with a shorter description.", 502);
-        return json({ success: true, website: html });
-      }
-
-      if (path === "/api/publish") {
-        const html = text("html", 300000);
-        let { id, token } = body;
-        if (id) {
-          const [site] = await db().query("SELECT token FROM sites WHERE id=?", String(id));
-          if (!site || site.token !== token) return fail("You cannot change this website.", 403);
-          if (body.unpublish) await db().query("UPDATE sites SET live=0, updated=? WHERE id=?", now(), id);
-          else if (html) await db().query("UPDATE sites SET html=?, live=0, updated=? WHERE id=?", html, now(), id);
-          else return fail("There is no website to publish.");
-        } else {
-          if (!html) return fail("There is no website to publish.");
-          id = crypto.randomUUID().slice(0, 13); token = crypto.randomUUID();
-          await db().query("INSERT INTO sites VALUES(?,?,?,0,?)", id, token, html, now());
-        }
-        return json({ success: true, id, token, url: `${url.origin}/s/${id}` });
-      }
-
-      if (path === "/api/contact") {
-        const f = ["name", "email", "business", "service", "message"].map(k => text(k, k === "message" ? 4000 : 200));
-        if (!f[0] || !/^\S+@\S+\.\S+$/.test(f[1]) || !f[4]) return fail("Please fill in your name, a valid email and a message.");
-        await db().query("INSERT INTO messages(name,email,business,service,message,created) VALUES(?,?,?,?,?,?)", ...f, now());
-        return json({ success: true });
-      }
-      return fail("Not found", 404);
-    } catch (error) {
-      console.error("NOVENT ERROR:", error);
-      return fail("Something went wrong. Please try again.", 500);
-    }
-  }
-};
-
-
-async function admin(request, env, url, db, limited) {
-  const secret=env.ADMIN_PASSWORD, cookie="novent_admin";
-  if(!secret) return new Response("Admin setup required. Configure ADMIN_PASSWORD in Cloudflare Worker secrets.",{status:503});
-  const enc=new TextEncoder();
-  const sign=async value=>{
-    const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-    const sig=await crypto.subtle.sign("HMAC",key,enc.encode(value));
-    return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/=/g,"").replace(/\\+/g,"-").replace(/\\//g,"_");
-  };
-  const session=async()=>{const raw=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(cookie+"="));if(!raw)return false;const parts=raw.slice(cookie.length+1).split(".");if(parts.length!==2||await sign(parts[0])!==parts[1])return false;try{const p=JSON.parse(atob(parts[0]));return p.u==="admin"&&p.exp>Date.now()}catch{return false}};
-  const shell=(title,body)=>new Response('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+' | NOVENT</title><style>*{box-sizing:border-box}body{margin:0;background:#070713;color:#f5f3ff;font:15px Arial,sans-serif}a{color:#c5a8ff;text-decoration:none}button{background:#7839ed;color:white;border:0;border-radius:8px;padding:11px 15px;cursor:pointer;font-weight:bold}.secondary{background:#211a35;border:1px solid #4b3b68}.shell{max-width:1150px;margin:auto;padding:24px 18px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #29213e;padding:18px 0}.brand{font-size:20px;font-weight:800;letter-spacing:2px}.muted{color:#a9a3bc}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:22px 0}.card,article{background:#100e20;border:1px solid #2a2440;border-radius:12px;padding:17px;margin:12px 0}.metric{font-size:30px;font-weight:800;margin-top:8px}.layout{display:grid;grid-template-columns:1fr 1fr;gap:16px}input,textarea{width:100%;background:#0a0917;color:white;border:1px solid #403653;border-radius:8px;padding:12px;font:inherit}textarea{min-height:220px;font:12px monospace}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.login{max-width:410px;margin:12vh auto;padding:30px}.login label{display:block;margin:15px 0 7px}.pill{background:#211a35;color:#c9b7f5;border-radius:20px;padding:5px 9px;font-size:12px}@media(max-width:750px){.grid,.layout{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}}</style></head><body>'+body+'</body></html>',{headers:{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store","X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
-  if(url.pathname==="/admin/logout")return new Response(null,{status:303,headers:{"Location":"/admin/login","Set-Cookie":cookie+"=; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=0"}});
-  const ok=await session();
-  if(url.pathname==="/admin/login"&&request.method==="POST"){
-    if(await limited("admin-login"))return shell("Login","<main class='login card'><h1>Too many attempts</h1><a href='/admin/login'>Back</a></main>");
-    const form=await request.formData(),u=String(form.get("username")||""),p=String(form.get("password")||"");
-    if(u!=="admin"||p!==secret)return shell("Login","<main class='login card'><h1>Sign in failed</h1><p class='muted'>Incorrect username or password.</p><a href='/admin/login'>Try again</a></main>");
-    const payload=btoa(JSON.stringify({u:"admin",exp:Date.now()+28800000})),token=payload+"."+await sign(payload);
-    return new Response(null,{status:303,headers:{"Location":"/admin/dashboard","Set-Cookie":cookie+"="+token+"; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=28800"}});
-  }
-  if(!ok){if(url.pathname!=="/admin/login")return Response.redirect(url.origin+"/admin/login",302);return shell("Admin login","<main class='login card'><div class='brand'>NOVENT <span style='color:#a77aff'>ADMIN</span></div><h1 style='margin-top:30px'>Welcome back.</h1><p class='muted'>Sign in to your private workspace.</p><form method='post' action='/admin/login'><label>Username</label><input name='username' value='admin' autocomplete='username' required><label>Password</label><input type='password' name='password' autocomplete='current-password' required><button style='width:100%;margin-top:20px'>Sign in securely →</button></form></main>")}
-  if(request.method==="POST"){
-    if(request.headers.get("Origin")!==url.origin)return new Response("Not allowed",{status:403});
-    const form=await request.formData(),act=String(form.get("do")||""),id=String(form.get("id")||"");
-    if(act==="read")await db().query("UPDATE messages SET read=1 WHERE id=?",id);
-    if(act==="delete")await db().query("DELETE FROM messages WHERE id=?",id);
-    if(act==="publish")await db().query("UPDATE sites SET live=1,updated=? WHERE id=?",now(),id);
-    if(act==="unpublish")await db().query("UPDATE sites SET live=0,updated=? WHERE id=?",now(),id);
-    if(act==="save"){const html=String(form.get("html")||"");if(html.length>300000)return new Response("Website too large",{status:413});await db().query("UPDATE sites SET html=?,updated=? WHERE id=?",html,now(),id)}
-    return Response.redirect(url.origin+"/admin/dashboard",303);
-  }
-  const messages=await db().query("SELECT * FROM messages ORDER BY id DESC LIMIT 200");
-  const sites=await db().query("SELECT id,html,live,updated FROM sites ORDER BY updated DESC LIMIT 200");
-  const action=(act,id,label)=>"<form method='post' style='display:inline'><input type='hidden' name='id' value='"+esc(id)+"'><button class='secondary' name='do' value='"+act+"'>"+label+"</button></form>";
-  const siteHtml=sites.map(s=>"<article><b>Website "+esc(s.id)+"</b> · <span class='pill'>"+(s.live?"Published":"Draft / pending")+"</span><p class='muted'>"+esc(s.updated||"")+"</p>"+(s.live?"<p><a target='_blank' rel='noopener' href='/s/"+encodeURIComponent(s.id)+"'>Open live website ↗</a></p>":"")+"<details><summary>Edit website source</summary><form method='post'><input type='hidden' name='id' value='"+esc(s.id)+"'><textarea name='html'>"+esc(s.html)+"</textarea><div class='actions'><button name='do' value='save'>Save</button><button class='secondary' name='do' value='"+(s.live?"unpublish":"publish")+"'>"+(s.live?"Unpublish":"Approve & publish")+"</button></div></form></details><div class='actions'>"+(s.live?action("unpublish",s.id,"Unpublish"):action("publish",s.id,"Approve & publish"))+"</div></article>").join("")||"<p class='muted'>No websites yet.</p>";
-  const msgHtml=messages.map(m=>"<article><b>"+(m.read?"":"NEW · ")+esc(m.name)+"</b><p><a href='mailto:"+esc(m.email)+"'>"+esc(m.email)+"</a></p><p class='muted'>"+esc(m.business)+" · "+esc(m.service)+" · "+esc(m.created)+"</p><p style='white-space:pre-wrap'>"+esc(m.message)+"</p><div class='actions'>"+(m.read?"":action("read",m.id,"Mark read"))+action("delete",m.id,"Delete")+"</div></article>").join("")||"<p class='muted'>No enquiries yet.</p>";
-  return shell("Dashboard","<div class='shell'><header class='top'><div class='brand'>NOVENT <span style='color:#a77aff'>CONTROL</span><div class='muted' style='font-size:12px;font-weight:400;letter-spacing:0'>Private administration workspace</div></div><a href='/admin/logout'>Sign out</a></header><h1>Overview</h1><p class='muted'>Manage enquiries and customer website submissions.</p><div class='grid'><div class='card'>Enquiries<div class='metric'>"+messages.length+"</div></div><div class='card'>Websites<div class='metric'>"+sites.length+"</div></div><div class='card'>Published<div class='metric'>"+sites.filter(s=>s.live).length+"</div></div></div><div class='layout'><section><h2>Website management</h2>"+siteHtml+"</section><section><h2>Contact inbox</h2>"+msgHtml+"</section></div><article><h2>NOVENT CLIPS</h2><p class='muted'>Private workspace is planned. Video analysis and clip rendering are not connected yet.</p><span class='pill'>In development</span></article></div>");
+const json=(x,s=200)=>Response.json(x,{status:s}),fail=(x,s=400)=>json({success:false,error:x},s),esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])),now=()=>new Date().toISOString();
+export default {async fetch(req,env){
+ const url=new URL(req.url),p=url.pathname,post=req.method==="POST",db=()=>env.STORE.get(env.STORE.idFromName("main")),limit=async k=>!(await env.LIMITER.limit({key:k+(req.headers.get("CF-Connecting-IP")||"local")})).success;
+ try{
+ if(post&&req.headers.get("Origin")&&req.headers.get("Origin")!==url.origin)return fail("Not allowed",403);
+ if(p.startsWith("/admin"))return admin(req,env,url,db,limit);
+ if(p.startsWith("/s/")){const [s]=await db().query("SELECT html FROM sites WHERE id=? AND live=1",p.slice(3));return s?new Response(s.html,{headers:{"Content-Type":"text/html;charset=utf-8","Content-Security-Policy":"sandbox allow-scripts allow-forms allow-popups","Cache-Control":"no-store"}}):new Response("Website not found.",{status:404})}
+ if(!p.startsWith("/api/"))return env.ASSETS.fetch(req);
+ if(!post)return fail("POST requests only",405);if(await limit(p))return fail("Too many requests. Wait a minute.",429);
+ const b=await req.json().catch(()=>({})),t=(k,n)=>typeof b[k]==="string"?b[k].trim().slice(0,n):"";
+ if(p==="/api/generate"){const prompt=t("prompt",4000);if(!prompt)return fail("Please describe your website.");const input={max_tokens:6000,messages:[{role:"system",content:"Generate a complete professional responsive website in one HTML file with inline CSS and JavaScript. Return only HTML."},{role:"user",content:"Build this website: "+prompt}]};let r;try{r=await env.AI.run(env.AI_MODEL||"@cf/meta/llama-3.3-70b-instruct-fp8-fast",input)}catch(e){console.error(e);return fail("NOVENT AI is temporarily unavailable. Check the Workers AI model binding.",503)}const html=String(r?.response||"").match(/(<!doctype html|<html)[\s\S]*<\/html>/i)?.[0];return html?json({success:true,website:html}):fail("AI did not finish the website. Try a shorter description.",502)}
+ if(p==="/api/publish"){const html=t("html",300000),email=t("email",200).toLowerCase(),title=t("title",100)||"Untitled website";if(email&&!/^\S+@\S+\.\S+$/.test(email))return fail("Enter a valid email address.");let {id,token}=b;if(id){const [s]=await db().query("SELECT token FROM sites WHERE id=?",String(id));if(!s||s.token!==token)return fail("You cannot change this website.",403);if(b.unpublish)await db().query("UPDATE sites SET live=0,updated=? WHERE id=?",now(),id);else if(html)await db().query("UPDATE sites SET html=?,owner_email=CASE WHEN ?<>'' THEN ? ELSE owner_email END,title=?,live=0,updated=? WHERE id=?",html,email,email,title,now(),id);else return fail("No website to save.")}else{if(!html)return fail("No website to save.");id=crypto.randomUUID().slice(0,13);token=crypto.randomUUID();await db().query("INSERT INTO sites(id,token,html,live,updated,owner_email,title) VALUES(?,?,?,0,?,?,?)",id,token,html,now(),email,title)}return json({success:true,id,token,url:url.origin+"/s/"+id})}
+ if(p==="/api/contact"){const a=["name","email","business","service","message"].map(k=>t(k,k==="message"?4000:200));if(!a[0]||!/^\S+@\S+\.\S+$/.test(a[1])||!a[4])return fail("Enter your name, valid email and message.");await db().query("INSERT INTO messages(name,email,business,service,message,created) VALUES(?,?,?,?,?,?)",...a,now());return json({success:true})}
+ return fail("Not found",404)
+ }catch(e){console.error("NOVENT ERROR",e);return fail("Something went wrong. Please try again.",500)}
+}};
+async function admin(req,env,url,db,limit){
+ const secret=env.ADMIN_PASSWORD,cookie="novent_admin";if(!secret)return new Response("Admin setup required. Add ADMIN_PASSWORD as a Worker secret.",{status:503});
+ const sign=async v=>{const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]),s=await crypto.subtle.sign("HMAC",k,new TextEncoder().encode(v));return btoa(String.fromCharCode(...new Uint8Array(s))).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_")};
+ const logged=async()=>{const c=(req.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(cookie+"="));if(!c)return false;const a=c.slice(cookie.length+1).split(".");if(a.length!==2||await sign(a[0])!==a[1])return false;try{const x=JSON.parse(atob(a[0]));return x.u==="admin"&&x.exp>Date.now()}catch{return false}};
+ const page=(title,body)=>new Response(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(title)} · NOVENT CONTROL</title><style>*{box-sizing:border-box}body{margin:0;background:#080812;color:#f6f2ff;font:14px Arial}a{color:#c6a8ff;text-decoration:none}button,.btn{background:linear-gradient(110deg,#8648ff,#6424ce);color:white;border:0;border-radius:9px;padding:11px 15px;font-weight:bold;cursor:pointer;font-size:13px}.secondary{background:#211a34;border:1px solid #493b65}.danger{background:#351b2b;border:1px solid #69334e}.wrap{max-width:1380px;margin:auto;padding:24px}.muted{color:#9d98b4}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #29233b;padding:12px 0 22px}.brand{font-size:20px;font-weight:900;letter-spacing:2px}.brand span{color:#ad82ff}.links,.actions{display:flex;gap:8px;flex-wrap:wrap}.head{display:flex;justify-content:space-between;align-items:end;gap:14px;margin:28px 0 18px}.head h1{margin:0 0 7px;font-size:29px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}.card,article{background:#11101d;border:1px solid #2a2440;border-radius:14px;padding:17px}.num{font-size:30px;font-weight:800;margin-top:9px}.label{font-size:12px;color:#a7a0bc}.cols,.editor{display:grid;grid-template-columns:1fr 1fr;gap:15px}.sectionhead{display:flex;justify-content:space-between;align-items:center}.item{padding:14px 0;border-top:1px solid #29233b}.item:first-of-type{border:0}.pill{display:inline-block;border:1px solid #59467b;border-radius:25px;padding:5px 9px;font-size:11px;color:#cbb6ff}.live{color:#83dfb2;border-color:#28664c}.draft{color:#eac98d;border-color:#63502d}.search{max-width:360px}input,textarea{width:100%;background:#090914;color:white;border:1px solid #403654;border-radius:9px;padding:12px;font:inherit}textarea{min-height:60vh;font:12px monospace;line-height:1.5}.preview{width:100%;height:72vh;background:white;border:1px solid #45395c;border-radius:10px}.login{max-width:420px;margin:12vh auto;padding:30px}.login label{display:block;margin:16px 0 7px}.login button{width:100%;margin-top:20px;padding:14px}.empty{padding:24px;text-align:center;color:#9d98b4}.message{white-space:pre-wrap;line-height:1.6}.note{padding:13px;background:#211a34;border:1px solid #49376d;border-radius:10px;margin:15px 0}@media(max-width:850px){.cols,.editor{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.preview{height:55vh}}@media(max-width:520px){.wrap{padding:15px}.head{align-items:flex-start;flex-direction:column}.search{max-width:none}.top{align-items:flex-start}.links{justify-content:flex-end}}</style></head><body>${body}</body></html>`,{headers:{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store","X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+ const nav='<header class="top"><div><div class="brand">NOVENT <span>CONTROL</span></div><small class="muted">Private administration workspace</small></div><div class="links"><a class="btn secondary" href="/admin/dashboard">Dashboard</a><a class="btn secondary" href="/" target="_blank">View site ↗</a><a class="btn danger" href="/admin/logout">Sign out</a></div></header>';
+ if(url.pathname==="/admin/logout")return new Response(null,{status:303,headers:{"Location":"/admin/login","Set-Cookie":cookie+"=; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=0"}});
+ const ok=await logged();
+ if(url.pathname==="/admin/login"&&req.method==="POST"){if(await limit("admin-login"))return page("Login",'<main class="login card">Too many attempts. Try later.</main>');const f=await req.formData();if(String(f.get("username"))!=="admin"||String(f.get("password"))!==secret)return page("Login",'<main class="login card"><h1>Sign in failed</h1><a href="/admin/login">Try again</a></main>');const v=btoa(JSON.stringify({u:"admin",exp:Date.now()+28800000})),token=v+"."+await sign(v);return new Response(null,{status:303,headers:{"Location":"/admin/dashboard","Set-Cookie":cookie+"="+token+"; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=28800"}})}
+ if(!ok){if(url.pathname!=="/admin/login")return Response.redirect(url.origin+"/admin/login",302);return page("Admin login",'<main class="login card"><div class="brand">NOVENT <span>CONTROL</span></div><h1 style="margin:30px 0 8px">Welcome back.</h1><p class="muted">Sign in to your private workspace.</p><form method="post" action="/admin/login"><label>Username</label><input name="username" value="admin" autocomplete="username" required><label>Password</label><input type="password" name="password" autocomplete="current-password" required><button>Sign in securely →</button></form><p class="muted" style="font-size:11px;margin-top:18px">Secure administrator session · 8 hour expiry</p></main>')}
+ if(req.method==="POST"){if(req.headers.get("Origin")!==url.origin)return new Response("Not allowed",{status:403});const f=await req.formData(),a=String(f.get("do")||""),id=String(f.get("id")||"");if(a==="read"||a==="unread")await db().query("UPDATE messages SET read=? WHERE id=?",a==="read"?1:0,id);if(a==="delete")await db().query("DELETE FROM messages WHERE id=?",id);if(a==="publish"||a==="unpublish")await db().query("UPDATE sites SET live=?,updated=? WHERE id=?",a==="publish"?1:0,now(),id);if(a==="save"){const h=String(f.get("html")||"");if(h.length>300000)return new Response("Website too large",{status:413});await db().query("UPDATE sites SET html=?,title=?,updated=? WHERE id=?",h,String(f.get("title")||"Untitled website").slice(0,100),now(),id)}if(a==="delete-site")await db().query("DELETE FROM sites WHERE id=?",id);return Response.redirect(url.origin+String(f.get("back")||"/admin/dashboard"),303)}
+ if(url.pathname.startsWith("/admin/site/")){const id=url.pathname.slice(12),[s]=await db().query("SELECT * FROM sites WHERE id=?",id);if(!s)return page("Not found",'<div class="wrap">Website not found.</div>');return page("Website editor",'<div class="wrap">'+nav+'<div class="head"><div><h1>Website editor</h1><p class="muted">'+esc(s.id)+' · '+esc(s.owner_email||"Email not provided")+'</p></div><span class="pill '+(s.live?"live":"draft")+'">'+(s.live?"Published":"Draft")+'</span></div><div class="note">Edit HTML, preview the result, then save or publish. The customer-facing site is isolated from this admin session.</div><form method="post"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="back" value="/admin/site/'+encodeURIComponent(id)+'"><div class="editor"><section><label>Website name</label><input name="title" value="'+esc(s.title)+'"><label style="display:block;margin:14px 0 7px">HTML source</label><textarea id="src" name="html" spellcheck="false">'+esc(s.html)+'</textarea><div class="actions" style="margin-top:12px"><button name="do" value="save">Save changes</button><button class="secondary" name="do" value="'+(s.live?"unpublish":"publish")+'">'+(s.live?"Unpublish":"Publish website")+'</button></div></section><section><div class="sectionhead"><h2>Preview</h2><button type="button" class="secondary" onclick="document.getElementById(\'view\').srcdoc=document.getElementById(\'src\').value">Refresh</button></div><iframe class="preview" id="view" sandbox="allow-scripts allow-forms allow-popups"></iframe></section></div></form><p class="muted">Last updated: '+esc(s.updated)+'</p></div><script>document.getElementById("view").srcdoc=document.getElementById("src").value</script>')}
+ const messages=await db().query("SELECT * FROM messages ORDER BY id DESC LIMIT 250"),sites=await db().query("SELECT id,title,owner_email,live,updated FROM sites ORDER BY updated DESC LIMIT 250"),unread=messages.filter(x=>!x.read).length,emails=[...new Set([...messages.map(x=>x.email),...sites.map(x=>x.owner_email)].filter(Boolean).map(x=>String(x).toLowerCase()))],q=(url.searchParams.get("q")||"").toLowerCase(),ss=sites.filter(x=>[x.title,x.id,x.owner_email].join(" ").toLowerCase().includes(q)),mm=messages.filter(x=>[x.name,x.email,x.business,x.service,x.message].join(" ").toLowerCase().includes(q));
+ const act=(a,id,label,cls="secondary",back="/admin/dashboard")=>'<form method="post" style="display:inline"><input type="hidden" name="id" value="'+esc(id)+'"><input type="hidden" name="back" value="'+esc(back)+'"><button class="'+cls+'" name="do" value="'+a+'">'+label+'</button></form>';
+ const siteList=ss.map(s=>'<div class="item"><b>'+esc(s.title||"Untitled website")+'</b> <span class="pill '+(s.live?"live":"draft")+'">'+(s.live?"Published":"Draft")+'</span><p class="muted">'+esc(s.owner_email||"Email not provided")+' · '+esc(s.id)+'</p><div class="actions"><a class="btn secondary" href="/admin/site/'+encodeURIComponent(s.id)+'">Edit website</a>'+(s.live?'<a class="btn secondary" target="_blank" href="/s/'+encodeURIComponent(s.id)+'">Open live ↗</a>':act("publish",s.id,"Publish",""))+act(s.live?"unpublish":"publish",s.id,s.live?"Unpublish":"Approve & publish")+act("delete-site",s.id,"Delete","danger")+'</div></div>').join("")||'<div class="empty">No websites found.</div>';
+ const msgList=mm.map(m=>'<div class="item"><b>'+esc(m.name)+'</b> '+(m.read?"":'<span class="pill draft">NEW</span>')+'<p><a href="mailto:'+esc(m.email)+'">'+esc(m.email)+'</a></p><p class="muted">'+esc(m.business)+' · '+esc(m.service)+' · '+esc(m.created)+'</p><p class="message">'+esc(m.message)+'</p><div class="actions">'+act(m.read?"unread":"read",m.id,m.read?"Mark unread":"Mark read")+act("delete",m.id,"Delete","danger")+'</div></div>').join("")||'<div class="empty">No enquiries found.</div>';
+ return page("Dashboard",'<div class="wrap">'+nav+'<div class="head"><div><h1>Dashboard overview</h1><p class="muted">Manage websites, customer contacts and enquiries.</p></div><form method="get"><input class="search" name="q" value="'+esc(q)+'" placeholder="Search customers and websites"></form></div><div class="stats"><div class="card"><div class="label">WEBSITES</div><div class="num">'+sites.length+'</div></div><div class="card"><div class="label">PUBLISHED</div><div class="num">'+sites.filter(x=>x.live).length+'</div></div><div class="card"><div class="label">CUSTOMER EMAILS</div><div class="num">'+emails.length+'</div></div><div class="card"><div class="label">UNREAD ENQUIRIES</div><div class="num">'+unread+'</div></div></div><div class="cols"><section class="card"><div class="sectionhead"><h2>Website management</h2><span class="pill">'+sites.length+' total</span></div>'+siteList+'</section><section class="card"><div class="sectionhead"><h2>Contact inbox</h2><span class="pill">'+unread+' unread</span></div>'+msgList+'</section></div><section class="card" style="margin-top:15px"><h2>Customer records</h2><p class="muted">Email addresses submitted through website publishing and contact forms. NOVENT does not access customer Gmail inboxes or passwords.</p>'+emails.map(e=>'<a style="display:inline-block;margin:8px 14px 8px 0" href="mailto:'+esc(e)+'">'+esc(e)+'</a>').join("")+'</section><section class="card" style="margin-top:15px"><h2>NOVENT CLIPS</h2><p class="muted">Reserved for the future private clipping workspace. Upload, AI analysis and clip rendering are not implemented yet, so no non-working controls are shown.</p><span class="pill">Not connected</span></section><p class="muted" style="margin-top:22px;font-size:11px">NOVENT CONTROL · Private administration workspace</p></div>');
 }
