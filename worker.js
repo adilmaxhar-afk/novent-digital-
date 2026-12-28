@@ -91,30 +91,42 @@ export default {
   }
 };
 
+
 async function admin(request, env, url, db, limited) {
-  if (!env.ADMIN_PASSWORD) return new Response("Admin is off. Add the ADMIN_PASSWORD secret in Cloudflare.", { status: 503 });
-  const given = request.headers.get("Authorization");
-  const expected = "Basic " + btoa("admin:" + env.ADMIN_PASSWORD);
-  if (given !== expected) {
-    if (given && await limited("admin")) return new Response("Too many attempts. Wait a minute.", { status: 429 });
-    return new Response("Login required", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="NOVENT Admin"' } });
+  const secret=env.ADMIN_PASSWORD, cookie="novent_admin";
+  if(!secret) return new Response("Admin setup required. Configure ADMIN_PASSWORD in Cloudflare Worker secrets.",{status:503});
+  const enc=new TextEncoder();
+  const sign=async value=>{
+    const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+    const sig=await crypto.subtle.sign("HMAC",key,enc.encode(value));
+    return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/=/g,"").replace(/\\+/g,"-").replace(/\\//g,"_");
+  };
+  const session=async()=>{const raw=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(cookie+"="));if(!raw)return false;const parts=raw.slice(cookie.length+1).split(".");if(parts.length!==2||await sign(parts[0])!==parts[1])return false;try{const p=JSON.parse(atob(parts[0]));return p.u==="admin"&&p.exp>Date.now()}catch{return false}};
+  const shell=(title,body)=>new Response('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+' | NOVENT</title><style>*{box-sizing:border-box}body{margin:0;background:#070713;color:#f5f3ff;font:15px Arial,sans-serif}a{color:#c5a8ff;text-decoration:none}button{background:#7839ed;color:white;border:0;border-radius:8px;padding:11px 15px;cursor:pointer;font-weight:bold}.secondary{background:#211a35;border:1px solid #4b3b68}.shell{max-width:1150px;margin:auto;padding:24px 18px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #29213e;padding:18px 0}.brand{font-size:20px;font-weight:800;letter-spacing:2px}.muted{color:#a9a3bc}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:22px 0}.card,article{background:#100e20;border:1px solid #2a2440;border-radius:12px;padding:17px;margin:12px 0}.metric{font-size:30px;font-weight:800;margin-top:8px}.layout{display:grid;grid-template-columns:1fr 1fr;gap:16px}input,textarea{width:100%;background:#0a0917;color:white;border:1px solid #403653;border-radius:8px;padding:12px;font:inherit}textarea{min-height:220px;font:12px monospace}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.login{max-width:410px;margin:12vh auto;padding:30px}.login label{display:block;margin:15px 0 7px}.pill{background:#211a35;color:#c9b7f5;border-radius:20px;padding:5px 9px;font-size:12px}@media(max-width:750px){.grid,.layout{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}}</style></head><body>'+body+'</body></html>',{headers:{"Content-Type":"text/html;charset=utf-8","Cache-Control":"no-store","X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+  if(url.pathname==="/admin/logout")return new Response(null,{status:303,headers:{"Location":"/admin/login","Set-Cookie":cookie+"=; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=0"}});
+  const ok=await session();
+  if(url.pathname==="/admin/login"&&request.method==="POST"){
+    if(await limited("admin-login"))return shell("Login","<main class='login card'><h1>Too many attempts</h1><a href='/admin/login'>Back</a></main>");
+    const form=await request.formData(),u=String(form.get("username")||""),p=String(form.get("password")||"");
+    if(u!=="admin"||p!==secret)return shell("Login","<main class='login card'><h1>Sign in failed</h1><p class='muted'>Incorrect username or password.</p><a href='/admin/login'>Try again</a></main>");
+    const payload=btoa(JSON.stringify({u:"admin",exp:Date.now()+28800000})),token=payload+"."+await sign(payload);
+    return new Response(null,{status:303,headers:{"Location":"/admin/dashboard","Set-Cookie":cookie+"="+token+"; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=28800"}});
   }
-  if (request.method === "POST") {
-    if (request.headers.get("Origin") !== url.origin) return new Response("Not allowed", { status: 403 });
-    const form = await request.formData();
-    const id = form.get("id");
-    const q = { read: "UPDATE messages SET read=1 WHERE id=?", delete: "DELETE FROM messages WHERE id=?", unpublish: "UPDATE sites SET live=0 WHERE id=?" }[form.get("do")];
-    if (q) await db().query(q, id);
-    return Response.redirect(url.origin + "/admin/dashboard", 303);
+  if(!ok){if(url.pathname!=="/admin/login")return Response.redirect(url.origin+"/admin/login",302);return shell("Admin login","<main class='login card'><div class='brand'>NOVENT <span style='color:#a77aff'>ADMIN</span></div><h1 style='margin-top:30px'>Welcome back.</h1><p class='muted'>Sign in to your private workspace.</p><form method='post' action='/admin/login'><label>Username</label><input name='username' value='admin' autocomplete='username' required><label>Password</label><input type='password' name='password' autocomplete='current-password' required><button style='width:100%;margin-top:20px'>Sign in securely →</button></form></main>")}
+  if(request.method==="POST"){
+    if(request.headers.get("Origin")!==url.origin)return new Response("Not allowed",{status:403});
+    const form=await request.formData(),act=String(form.get("do")||""),id=String(form.get("id")||"");
+    if(act==="read")await db().query("UPDATE messages SET read=1 WHERE id=?",id);
+    if(act==="delete")await db().query("DELETE FROM messages WHERE id=?",id);
+    if(act==="publish")await db().query("UPDATE sites SET live=1,updated=? WHERE id=?",now(),id);
+    if(act==="unpublish")await db().query("UPDATE sites SET live=0,updated=? WHERE id=?",now(),id);
+    if(act==="save"){const html=String(form.get("html")||"");if(html.length>300000)return new Response("Website too large",{status:413});await db().query("UPDATE sites SET html=?,updated=? WHERE id=?",html,now(),id)}
+    return Response.redirect(url.origin+"/admin/dashboard",303);
   }
-  if (url.pathname !== "/admin/dashboard") return Response.redirect(url.origin + "/admin/dashboard", 302);
-  const messages = await db().query("SELECT * FROM messages ORDER BY id DESC LIMIT 200");
-  const sites = await db().query("SELECT id,live,updated FROM sites ORDER BY updated DESC LIMIT 200");
-  const button = (action, id) => `<form method="post"><input type="hidden" name="id" value="${esc(id)}"><button name="do" value="${action}">${action}</button></form>`;
-  return new Response(`<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NOVENT Admin</title>
-<style>body{background:#050510;color:#eee;font-family:Arial;max-width:800px;margin:auto;padding:20px;overflow-wrap:anywhere}article{border:1px solid #49336e;border-radius:10px;padding:16px;margin:12px 0}a{color:#bca0ff}form{display:inline}button{background:#7025e9;color:#fff;border:0;border-radius:6px;padding:9px 14px;margin:4px}</style>
-<h1>NOVENT Admin</h1><p>Messages: ${messages.length} · Websites: ${sites.length} · Published: ${sites.filter(s => s.live).length}</p><h2>Contact messages</h2>
-${messages.map(m => `<article><b>${m.read ? "" : "NEW · "}${esc(m.name)}</b> · <a href="mailto:${esc(m.email)}">${esc(m.email)}</a><p>${esc(m.business)} · ${esc(m.service)} · ${esc(m.created.slice(0, 10))}</p><p>${esc(m.message)}</p>${button("read", m.id)}${button("delete", m.id)}</article>`).join("") || "<p>No messages yet.</p>"}
-<h2>Websites</h2>${sites.map(s => `<article>${s.live ? `<a href="/s/${s.id}">/s/${s.id}</a> · published ${button("unpublish", s.id)}` : `${s.id} · unpublished`}</article>`).join("") || "<p>None yet.</p>"}`,
-    { headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY" } });
+  const messages=await db().query("SELECT * FROM messages ORDER BY id DESC LIMIT 200");
+  const sites=await db().query("SELECT id,html,live,updated FROM sites ORDER BY updated DESC LIMIT 200");
+  const action=(act,id,label)=>"<form method='post' style='display:inline'><input type='hidden' name='id' value='"+esc(id)+"'><button class='secondary' name='do' value='"+act+"'>"+label+"</button></form>";
+  const siteHtml=sites.map(s=>"<article><b>Website "+esc(s.id)+"</b> · <span class='pill'>"+(s.live?"Published":"Draft / pending")+"</span><p class='muted'>"+esc(s.updated||"")+"</p>"+(s.live?"<p><a target='_blank' rel='noopener' href='/s/"+encodeURIComponent(s.id)+"'>Open live website ↗</a></p>":"")+"<details><summary>Edit website source</summary><form method='post'><input type='hidden' name='id' value='"+esc(s.id)+"'><textarea name='html'>"+esc(s.html)+"</textarea><div class='actions'><button name='do' value='save'>Save</button><button class='secondary' name='do' value='"+(s.live?"unpublish":"publish")+"'>"+(s.live?"Unpublish":"Approve & publish")+"</button></div></form></details><div class='actions'>"+(s.live?action("unpublish",s.id,"Unpublish"):action("publish",s.id,"Approve & publish"))+"</div></article>").join("")||"<p class='muted'>No websites yet.</p>";
+  const msgHtml=messages.map(m=>"<article><b>"+(m.read?"":"NEW · ")+esc(m.name)+"</b><p><a href='mailto:"+esc(m.email)+"'>"+esc(m.email)+"</a></p><p class='muted'>"+esc(m.business)+" · "+esc(m.service)+" · "+esc(m.created)+"</p><p style='white-space:pre-wrap'>"+esc(m.message)+"</p><div class='actions'>"+(m.read?"":action("read",m.id,"Mark read"))+action("delete",m.id,"Delete")+"</div></article>").join("")||"<p class='muted'>No enquiries yet.</p>";
+  return shell("Dashboard","<div class='shell'><header class='top'><div class='brand'>NOVENT <span style='color:#a77aff'>CONTROL</span><div class='muted' style='font-size:12px;font-weight:400;letter-spacing:0'>Private administration workspace</div></div><a href='/admin/logout'>Sign out</a></header><h1>Overview</h1><p class='muted'>Manage enquiries and customer website submissions.</p><div class='grid'><div class='card'>Enquiries<div class='metric'>"+messages.length+"</div></div><div class='card'>Websites<div class='metric'>"+sites.length+"</div></div><div class='card'>Published<div class='metric'>"+sites.filter(s=>s.live).length+"</div></div></div><div class='layout'><section><h2>Website management</h2>"+siteHtml+"</section><section><h2>Contact inbox</h2>"+msgHtml+"</section></div><article><h2>NOVENT CLIPS</h2><p class='muted'>Private workspace is planned. Video analysis and clip rendering are not connected yet.</p><span class='pill'>In development</span></article></div>");
 }
