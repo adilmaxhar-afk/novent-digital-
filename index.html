@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NOVENT DIGITAL | Digital, Reimagined.</title>
+<title>NOVENT DIGITAL — Technology Without Limits</title>
 <meta name="description" content="NOVENT DIGITAL creates modern websites and AI-powered digital experiences.">
 
 <style>
@@ -60,7 +60,7 @@ section{padding:100px 8%}
 .small-btn{background:#241344;border:1px solid #7040a9;color:white;padding:11px 15px;border-radius:7px;text-decoration:none;font-size:13px;cursor:pointer}
 .contact-form{max-width:550px;width:100%;margin:auto;padding:30px;background:rgba(12,10,31,.93);border:1px solid rgba(151,103,255,.25);border-radius:12px}
 .contact-form label{display:block;color:#c9c2df;font-size:13px;margin-bottom:8px}
-.contact-form input,.contact-form textarea{width:100%;padding:15px;margin-bottom:20px;background:#121025;color:white;border:1px solid #49336e;border-radius:7px;font:inherit;font-size:16px}
+.contact-form input,.contact-form textarea,.contact-form select{width:100%;padding:15px;margin-bottom:20px;background:#121025;color:white;border:1px solid #49336e;border-radius:7px;font:inherit;font-size:16px}
 .contact-form button{width:100%}
 footer{padding:35px 8%;border-top:1px solid #201638;display:flex;justify-content:space-between;color:#89869e;font-size:13px;gap:15px;flex-wrap:wrap}
 @media(max-width:800px){.service-grid{grid-template-columns:repeat(2,1fr)}.hero{background-position:60% center}}
@@ -106,6 +106,8 @@ footer{padding:28px 7%;flex-direction:column;text-align:center}
 <a href="#home">Home</a>
 <a href="#services">Services</a>
 <a href="#ai">NOVENT AI</a>
+<a href="#clips">NOVENT Clips</a>
+<a href="/admin/dashboard">Admin</a>
 <a href="#contact" class="nav-button">Contact</a>
 </div>
 </nav>
@@ -114,7 +116,7 @@ footer{padding:28px 7%;flex-direction:column;text-align:center}
 <div class="hero-content">
 <div class="tag">WELCOME TO NOVENT DIGITAL</div>
 <h1>Digital,<br><span>Reimagined.</span></h1>
-<p>We build modern websites and digital experiences designed to help businesses move forward. Your next digital chapter starts here.</p>
+<p>We turn ambitious ideas into exceptional digital products. From intelligent websites to custom software, we build technology that moves businesses forward.</p>
 <div class="buttons">
 <a href="#services" class="btn primary">Explore Our Services →</a>
 <a href="#ai" class="btn secondary">Discover NOVENT AI</a>
@@ -168,10 +170,26 @@ footer{padding:28px 7%;flex-direction:column;text-align:center}
 <iframe class="preview-frame" id="websitePreview" title="Generated website preview" sandbox="allow-scripts allow-forms"></iframe>
 <div class="preview-actions">
 <button class="small-btn" onclick="downloadWebsite()">Download HTML</button>
-<button class="small-btn" onclick="openPreview()">Open Preview</button>
+<button class="small-btn" onclick="openPreview()">Full Screen</button>
+<button class="small-btn" onclick="toggleCode()">Edit Code</button>
+<button class="small-btn" onclick="publish()">SUBMIT FOR APPROVAL</button>
+<button class="small-btn" onclick="publish(true)">Unpublish</button>
+</div>
+<textarea id="code" style="display:none;margin-top:12px" aria-label="Website code" oninput="generatedHTML=this.value;document.getElementById('websitePreview').srcdoc=this.value"></textarea>
+<div class="status" id="publishStatus" role="status">
 </div>
 </div>
 </div>
+</section>
+
+<section id="clips">
+<div class="section-heading"><h2>NOVENT <span>Clips.</span></h2><p>Video editing for short-form content.</p></div>
+<div class="service-grid">
+<div class="service"><h3>Reels &amp; TikTok</h3><p>Vertical edits with captions and pacing made for social feeds.</p></div>
+<div class="service"><h3>YouTube Shorts</h3><p>Turn your footage and longer videos into short clips.</p></div>
+<div class="service"><h3>Business Promos</h3><p>Short promotional videos for your products and services.</p></div>
+</div>
+<div class="buttons" style="justify-content:center"><a class="btn primary" href="#contact" onclick="document.getElementById('service').value='NOVENT Clips'">Enquire About Clips</a></div>
 </section>
 
 <section class="contact" id="contact">
@@ -180,14 +198,19 @@ footer{padding:28px 7%;flex-direction:column;text-align:center}
 <h2>Have a <span>Project?</span></h2>
 <p>Tell us about your idea. Let's bring it to life.</p>
 </div>
-<form class="contact-form" action="mailto:adilmaxhar@gmail.com" method="post" enctype="text/plain">
+<form class="contact-form" id="contactForm">
 <label for="name">Your name</label>
-<input id="name" name="Name" type="text" placeholder="Enter your name" required>
+<input id="name" name="name" type="text" placeholder="Enter your name" required>
 <label for="email">Your email</label>
-<input id="email" name="Email" type="email" placeholder="Enter your email" required>
+<input id="email" name="email" type="email" placeholder="Enter your email" required>
+<label for="business">Business name</label>
+<input id="business" name="business">
+<label for="service">Service required</label>
+<select id="service" name="service"><option>AI-generated website</option><option>Professional website</option><option>Online store</option><option>NOVENT Clips</option><option>Other</option></select>
 <label for="project">Tell us about your project</label>
-<textarea id="project" name="Project" rows="5" placeholder="Describe your project..." required></textarea>
+<textarea id="project" name="message" rows="5" placeholder="Describe your project..." required></textarea>
 <button type="submit" class="btn primary">Send Enquiry →</button>
+<div class="status" id="contactStatus" role="status"></div>
 </form>
 </section>
 
@@ -229,7 +252,9 @@ return;
 
 button.disabled=true;
 button.textContent="Generating...";
-status.textContent="NOVENT AI is building your website. Please wait...";
+let secs=0;
+status.textContent="NOVENT AI is building your website...";
+const timer=setInterval(()=>status.textContent="NOVENT AI is building your website... "+(++secs)+"s",1000);
 previewWrap.style.display="none";
 
 try{
@@ -257,6 +282,7 @@ previewWrap.scrollIntoView({behavior:"smooth",block:"start"});
 }catch(error){
 status.textContent="Error: "+error.message+" Please try again.";
 }finally{
+clearInterval(timer);
 button.disabled=false;
 button.textContent="Generate Website →";
 }
@@ -274,11 +300,54 @@ URL.revokeObjectURL(url);
 }
 
 function openPreview(){
-if(!generatedHTML)return;
-const blob=new Blob([generatedHTML],{type:"text/html"});
-const url=URL.createObjectURL(blob);
-window.open(url,"_blank");
+const f=document.getElementById("websitePreview");
+if(f.requestFullscreen)f.requestFullscreen();else f.style.height="85vh";
 }
+function toggleCode(){
+const c=document.getElementById("code");
+c.value=generatedHTML;
+c.style.display=c.style.display==="none"?"block":"none";
+}
+async function send(path,data){
+const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+const d=await r.json();
+if(!d.success)throw new Error(d.error);
+return d;
+}
+let site={};
+try{site=JSON.parse(localStorage.getItem("noventSite"))||{}}catch(e){}
+function showLink(text){
+const el=document.getElementById("publishStatus");
+el.textContent=text+" ";
+const a=document.createElement("a");
+a.href=a.textContent=location.origin+"/s/"+site.id;
+a.target="_blank";a.style.color="#fff";
+el.append(a);
+}
+async function publish(unpublish){
+const el=document.getElementById("publishStatus");
+if(unpublish&&!site.id){el.textContent="Nothing is published yet.";return}
+el.textContent="Working...";
+try{
+const d=await send("/api/publish",{...site,html:generatedHTML,unpublish});
+site={id:d.id,token:d.token};
+try{localStorage.setItem("noventSite",JSON.stringify(site))}catch(e){}
+if(unpublish)el.textContent="Your website is unpublished.";else el.textContent="Submitted for admin approval. It will go live after an administrator approves it.";
+}catch(e){el.textContent="Error: "+e.message}
+}
+if(site.id){
+const n=document.createElement("button");
+n.className="small-btn";n.textContent="Start a new website link";
+n.onclick=()=>{site={};localStorage.removeItem("noventSite");document.getElementById("publishStatus").textContent="The next publish gets a new link."};
+document.getElementById("publishStatus").after(n);
+}
+document.getElementById("contactForm").addEventListener("submit",async e=>{
+e.preventDefault();
+const form=e.target,el=document.getElementById("contactStatus");
+el.textContent="Sending...";
+try{await send("/api/contact",Object.fromEntries(new FormData(form)));form.reset();el.textContent="Thank you. Your message has been received."}
+catch(err){el.textContent="Error: "+err.message}
+});
 </script>
 
 </body>
