@@ -67,12 +67,12 @@ export default {
           const [site] = await db().query("SELECT token FROM sites WHERE id=?", String(id));
           if (!site || site.token !== token) return fail("You cannot change this website.", 403);
           if (body.unpublish) await db().query("UPDATE sites SET live=0, updated=? WHERE id=?", now(), id);
-          else if (html) await db().query("UPDATE sites SET html=?, live=1, updated=? WHERE id=?", html, now(), id);
+          else if (html) await db().query("UPDATE sites SET html=?, live=0, updated=? WHERE id=?", html, now(), id);
           else return fail("There is no website to publish.");
         } else {
           if (!html) return fail("There is no website to publish.");
           id = crypto.randomUUID().slice(0, 13); token = crypto.randomUUID();
-          await db().query("INSERT INTO sites VALUES(?,?,?,1,?)", id, token, html, now());
+          await db().query("INSERT INTO sites VALUES(?,?,?,0,?)", id, token, html, now());
         }
         return json({ success: true, id, token, url: `${url.origin}/s/${id}` });
       }
