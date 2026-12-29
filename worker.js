@@ -19,7 +19,7 @@ export default {async fetch(req,env){
  const system = "You are NOVENT AI, an expert web designer and senior front-end developer. Return ONLY one complete HTML document, from <!doctype html> to </html>, with all CSS and JavaScript inline. Create a premium, distinctive, responsive website based on the user's brief. Use a deliberate brand palette, excellent typography, strong visual hierarchy, polished spacing, mobile navigation, accessible contrast, meaningful realistic copy, and relevant sections. Use semantic HTML. Every navigation link must point to a real section ID using hash links. Make buttons and menus functional. Do not use external frameworks. Contact forms should show a clear demo success message without pretending to send data. Avoid lorem ipsum. Keep the output concise enough to finish within the token limit.";
 
  const groqKey=env.GROQ_API_KEY,geminiKey=env.GEMINI_API_KEY;
- let raw="",provider="",model="",groqFailure="";
+ let raw="",provider="",model="",groqFailure="",geminiFailure="";
  if(groqKey){
   model=String(env.GROQ_MODEL||"openai/gpt-oss-120b").trim();
   try{
@@ -39,7 +39,7 @@ export default {async fetch(req,env){
    });
    const data=await r.json().catch(()=>null);
    if(!r.ok){
-    groqFailure="Groq API returned "+r.status;
+    groqFailure="HTTP "+r.status+": "+String(data?.error?.message||"request rejected").slice(0,220);
     console.error("Groq API error",r.status,data?.error?.message||"");
    }else{
     raw=String(data?.choices?.[0]?.message?.content||"").trim();
@@ -47,7 +47,7 @@ export default {async fetch(req,env){
     else provider="Groq";
    }
   }catch(e){
-   groqFailure="Groq network or timeout error";
+   groqFailure="Network/timeout: "+String(e?.message||e).slice(0,180);
    console.error("Groq request failed",String(e));
   }
  }
@@ -67,14 +67,14 @@ export default {async fetch(req,env){
    const data=await r.json().catch(()=>null);
    if(!r.ok){
     console.error("Gemini fallback API error",r.status,data?.error?.message||"");
-    if(!groqFailure)groqFailure="Gemini fallback returned "+r.status;
+    geminiFailure="HTTP "+r.status+": "+String(data?.error?.message||"request rejected").slice(0,220);
    }else{
     raw=(data?.candidates?.[0]?.content?.parts||[]).map(part=>typeof part.text==="string"?part.text:"").join("\n").trim();
     provider="Gemini fallback";
    }
-  }catch(e){console.error("Gemini fallback request failed",String(e));}
+  }catch(e){geminiFailure="Network/timeout: "+String(e?.message||e).slice(0,180);console.error("Gemini fallback request failed",String(e));}
  }
- if(!raw)return fail("Generation providers failed. Groq: "+(groqFailure||"no successful response")+". Gemini fallback: check Cloudflare Worker logs for the exact error.",503);
+ if(!raw)return fail("Groq: "+(groqFailure||"no successful response")+". Gemini: "+(geminiFailure||"no successful response")+".",503);
  const stripFences=value=>value.replace(/^```(?:html)?\s*/i,"").replace(/\s*```$/,"").trim();
  let website=stripFences(raw);
  if(!/<html\b/i.test(website)||!/<\/html>/i.test(website)){
