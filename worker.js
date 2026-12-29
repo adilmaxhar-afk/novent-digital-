@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 export class Store extends DurableObject {
- constructor(ctx,env){super(ctx,env);this.sql=ctx.storage.sql;this.sql.exec("CREATE TABLE IF NOT EXISTS sites(id TEXT PRIMARY KEY,token TEXT,html TEXT,live INTEGER DEFAULT 0,updated TEXT,owner_email TEXT DEFAULT '',title TEXT DEFAULT 'Untitled project')");this.sql.exec("CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,name TEXT,email TEXT,business TEXT,service TEXT,message TEXT,read INTEGER DEFAULT 0,created TEXT)");for(const q of ["ALTER TABLE sites ADD COLUMN owner_email TEXT DEFAULT ''","ALTER TABLE sites ADD COLUMN title TEXT DEFAULT 'Untitled project'"])try{this.sql.exec(q)}catch{}}
+ constructor(ctx,env){super(ctx,env);this.sql=ctx.storage.sql;this.sql.exec("CREATE TABLE IF NOT EXISTS sites(id TEXT PRIMARY KEY,token TEXT,html TEXT,live INTEGER DEFAULT 0,updated TEXT,owner_email TEXT DEFAULT '',title TEXT DEFAULT 'Untitled project',slug TEXT,custom_domain TEXT DEFAULT '')");this.sql.exec("CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,name TEXT,email TEXT,business TEXT,service TEXT,message TEXT,read INTEGER DEFAULT 0,created TEXT)");for(const q of ["ALTER TABLE sites ADD COLUMN owner_email TEXT DEFAULT ''","ALTER TABLE sites ADD COLUMN title TEXT DEFAULT 'Untitled project'","ALTER TABLE sites ADD COLUMN slug TEXT","ALTER TABLE sites ADD COLUMN custom_domain TEXT DEFAULT ''"])try{this.sql.exec(q)}catch{}}
  query(q,...a){return this.sql.exec(q,...a).toArray()}
 }
 const json=(v,s=200)=>Response.json(v,{status:s}),fail=(e,s=400)=>json({success:false,error:e},s),esc=v=>String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])),now=()=>new Date().toISOString(),txt=(b,k,n)=>typeof b[k]==="string"?b[k].trim().slice(0,n):"";
@@ -9,7 +9,7 @@ export default {async fetch(req,env){
  try{
  if(post&&req.headers.get("Origin")&&req.headers.get("Origin")!==url.origin)return fail("Request origin not allowed.",403);
  if(p.startsWith("/admin"))return admin(req,env,url,db,limit);
- if(p.startsWith("/novant/")||p.startsWith("/s/")){const id=p.startsWith("/novant/")?p.slice(8):p.slice(3),[s]=await db().query("SELECT html FROM sites WHERE id=? AND live=1",id);return s?new Response(s.html,{headers:{"Content-Type":"text/html;charset=utf-8","Content-Security-Policy":"sandbox allow-scripts allow-forms allow-popups","Cache-Control":"no-store"}}):new Response("This NOVENT project is not published yet.",{status:404})}
+ if(p.startsWith("/novant/")||p.startsWith("/s/")){const key=decodeURIComponent(p.startsWith("/novant/")?p.slice(8):p.slice(3)),[s]=await db().query("SELECT html FROM sites WHERE (slug=? OR id=?) AND live=1",key,key);return s?new Response(s.html,{headers:{"Content-Type":"text/html;charset=utf-8","Content-Security-Policy":"sandbox allow-scripts allow-forms allow-popups","Cache-Control":"no-store"}}):new Response("This NOVENT project is not published yet.",{status:404})}
  if(!p.startsWith("/api/"))return env.ASSETS.fetch(req);
  if(!post)return fail("POST requests only.",405);if(await limit(p))return fail("Too many requests. Try again shortly.",429);
  const b=await req.json().catch(()=>({}));
@@ -87,10 +87,18 @@ export default {async fetch(req,env){
  try{const r=await env.AI.run("@cf/black-forest-labs/flux-2-klein-4b",{prompt:"Premium website hero/editorial image, high quality, no text, no watermark. "+prompt,width:1024,height:768});const raw=r&&(r.image||r.data);if(!raw)return fail("Image model returned no image.",502);let base64;if(typeof raw==="string")base64=raw;else{const bytes=raw instanceof Uint8Array?raw:new Uint8Array(raw);let bin="";for(let i=0;i<bytes.length;i+=32768)bin+=String.fromCharCode(...bytes.subarray(i,i+32768));base64=btoa(bin)}return json({success:true,image:"data:image/png;base64,"+base64})}catch(e){console.error("FLUX image error",e);return fail("AI image generation is unavailable. Check that FLUX is enabled for this account.",503)}
  }
  if(p==="/api/publish"){
- const html=txt(b,"html",3000000),email=txt(b,"email",200).toLowerCase(),title=txt(b,"title",100)||"Untitled project";if(email&&!/^\S+@\S+\.\S+$/.test(email))return fail("Enter a valid email address.");let id=b.id,token=b.token;
- if(id){const [s]=await db().query("SELECT token FROM sites WHERE id=?",String(id));if(!s||s.token!==token)return fail("Project verification failed. Save it again.",403);if(!html)return fail("There is no website content to save.");await db().query("UPDATE sites SET html=?,owner_email=CASE WHEN ?<>'' THEN ? ELSE owner_email END,title=?,live=0,updated=? WHERE id=?",html,email,email,title,now(),id)}
- else{if(!html||!/<html/i.test(html))return fail("Generate a website before saving.");id=crypto.randomUUID().replace(/-/g,"").slice(0,12);token=crypto.randomUUID();await db().query("INSERT INTO sites(id,token,html,live,updated,owner_email,title) VALUES(?,?,?,0,?,?,?)",id,token,html,now(),email,title)}
- return json({success:true,id,token,url:url.origin+"/novant/"+id,status:"saved_for_review"});
+ const html=txt(b,"html",3000000),email=txt(b,"email",200).toLowerCase(),title=txt(b,"title",100)||"Untitled project",publish=b.publish===true;
+ const slug=txt(b,"publishName",60).toLowerCase().replace(/[^a-z0-9-]+/g,"-").replace(/^-+|-+$/g,"").replace(/-{2,}/g,"-");
+ const domain=txt(b,"customDomain",253).toLowerCase().replace(/^https?:\/\//,"").replace(/\/$/,"");
+ if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return fail("Enter a valid email address.");
+ if(domain&&!/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain))return fail("Enter a valid custom domain, such as www.example.com.");
+ let id=b.id,token=b.token;
+ if(id){const [s]=await db().query("SELECT token FROM sites WHERE id=?",String(id));if(!s||s.token!==token)return fail("Project verification failed. Save it again.",403);if(!html)return fail("There is no website content to save.");}
+ else{if(!html||!/<html/i.test(html))return fail("Generate a website before saving.");id=crypto.randomUUID().replace(/-/g,"").slice(0,12);token=crypto.randomUUID();}
+ if(publish){if(!slug)return fail("Choose a name for your published website.");const [taken]=await db().query("SELECT id FROM sites WHERE slug=? AND id<>?",slug,id);if(taken)return fail("That website name is already taken. Choose another.");}
+ if(b.id)await db().query("UPDATE sites SET html=?,owner_email=?,title=?,live=?,slug=?,custom_domain=?,updated=? WHERE id=?",html,email,title,publish?1:0,publish?slug:null,domain,now(),id);
+ else await db().query("INSERT INTO sites(id,token,html,live,updated,owner_email,title,slug,custom_domain) VALUES(?,?,?,?,?,?,?,?,?)",id,token,html,publish?1:0,now(),email,title,publish?slug:null,domain);
+ return json({success:true,id,token,slug:publish?slug:null,url:publish?url.origin+"/novant/"+slug:null,status:publish?"published":"saved",customDomain:domain,customDomainStatus:domain?"needs_dns_and_domain_route":"none"});
  }
  if(p==="/api/contact"){const a=["name","email","business","service","message"].map(k=>txt(b,k,k==="message"?4000:200));if(!a[0]||!/^\S+@\S+\.\S+$/.test(a[1])||!a[4])return fail("Enter your name, a valid email and a message.");await db().query("INSERT INTO messages(name,email,business,service,message,created) VALUES(?,?,?,?,?,?)",...a,now());return json({success:true})}
  return fail("API route not found.",404);
