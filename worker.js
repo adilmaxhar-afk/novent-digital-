@@ -99,12 +99,18 @@ export default {async fetch(req,env){
   return fail("NOVENT AI stopped before finishing the website. Try generating again.",502);
  }
  const fixLinks=(html)=>{
-  const guard='<script>(()=>{document.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a)return;const raw=a.getAttribute("href")||"";if(!raw||/^(#|mailto:|tel:|javascript:|data:)/i.test(raw))return;let u;try{u=new URL(raw,location.href)}catch{return}if(u.origin!==location.origin)return;e.preventDefault();let id=u.hash?decodeURIComponent(u.hash.slice(1)):(u.pathname.split("/").filter(Boolean).pop()||"home").replace(/\\.html?$/i,"");if(id&&document.getElementById(id)){location.hash=encodeURIComponent(id);return}const label=(a.textContent||"").trim().toLowerCase();if(label){const match=[...document.querySelectorAll("section[id],main[id],header[id]")].find(s=>{const t=(s.querySelector("h1,h2,h3")?.textContent||s.id).trim().toLowerCase();return t===label||s.id.toLowerCase()===label.replace(/\\s+/g,"-")});if(match)location.hash=match.id}},true)})();<\\/script>';
-  let out=html.replace(/href=(["'])(?!#|mailto:|tel:|javascript:|data:)([^"']*)\\1/gi,(m,q,v)=>{if(/^https?:\\/\\//i.test(v))return m;const path=v.split(/[?#]/)[0].replace(/^\\.\\//,"").replace(/^\\//,"").replace(/\\.html?$/i,"").replace(/\\/$/,"");const id=path.split("/").filter(Boolean).pop()||"home";return 'href='+q+'#'+id+q});
-  out=out.replace(/<\\/body>/i,guard+"</body>");
-  return out;
+  const normalize=(value,quote)=>{
+   const target=value.trim();
+   if(!target||target.startsWith("#")||/^(mailto:|tel:|javascript:|data:)/i.test(target))return value;
+   let u;try{u=new URL(target,"https://generated.local/")}catch{return value}
+   if(u.origin!=="https://generated.local"&&!u.hostname.toLowerCase().includes("novent"))return value;
+   const parts=u.pathname.split("/").filter(Boolean);
+   let id=parts[parts.length-1]||"home";
+   if(id.toLowerCase().endsWith(".html"))id=id.slice(0,-5);
+   return "#"+(u.hash?u.hash.slice(1):id);
+  };
+  return html.replace(/href="([^"]*)"/gi,(_m,v)=>'href="'+normalize(v,'"')+'"').replace(/href='([^']*)'/gi,(_m,v)=>"href='"+normalize(v,"'")+"'");
  };
-
  return json({success:true,website:fixLinks(website),provider,model});
  }
  if(p==="/api/image"){
