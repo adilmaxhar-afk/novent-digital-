@@ -96,7 +96,7 @@ export default {async fetch(req,env){
  if(id){const [s]=await db().query("SELECT token FROM sites WHERE id=?",String(id));if(!s||s.token!==token)return fail("Project verification failed. Save it again.",403);if(!html)return fail("There is no website content to save.");}
  else{if(!html||!/<html/i.test(html))return fail("Generate a website before saving.");id=crypto.randomUUID().replace(/-/g,"").slice(0,12);token=crypto.randomUUID();}
  if(publish){if(!slug)return fail("Choose a name for your published website.");const [taken]=await db().query("SELECT id FROM sites WHERE slug=? AND id<>?",slug,id);if(taken)return fail("That website name is already taken. Choose another.");}
- if(b.id)await db().query("UPDATE sites SET html=?,owner_email=?,title=?,live=?,slug=?,custom_domain=?,updated=? WHERE id=?",html,email,title,publish?1:0,publish?slug:null,domain,now(),id);
+ if(b.id)await db().query("UPDATE sites SET html=?,owner_email=?,title=?,live=CASE WHEN ?=1 THEN 1 ELSE live END,slug=CASE WHEN ?=1 THEN ? ELSE slug END,custom_domain=?,updated=? WHERE id=?",html,email,title,publish?1:0,publish?1:0,slug,domain,now(),id);
  else await db().query("INSERT INTO sites(id,token,html,live,updated,owner_email,title,slug,custom_domain) VALUES(?,?,?,?,?,?,?,?,?)",id,token,html,publish?1:0,now(),email,title,publish?slug:null,domain);
  return json({success:true,id,token,slug:publish?slug:null,url:publish?url.origin+"/novant/"+slug:null,status:publish?"published":"saved",customDomain:domain,customDomainStatus:domain?"needs_dns_and_domain_route":"none"});
  }
