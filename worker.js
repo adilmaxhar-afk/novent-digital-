@@ -100,6 +100,12 @@ export default {async fetch(req,env){
  else await db().query("INSERT INTO sites(id,token,html,live,updated,owner_email,title,slug,custom_domain) VALUES(?,?,?,?,?,?,?,?,?)",id,token,html,publish?1:0,now(),email,title,publish?slug:null,domain);
  return json({success:true,id,token,slug:publish?slug:null,url:publish?url.origin+"/novant/"+slug:null,status:publish?"published":"saved",customDomain:domain,customDomainStatus:domain?"needs_dns_and_domain_route":"none"});
  }
+ if(p==="/api/project"){
+ const id=txt(b,"id",40),token=txt(b,"token",100);if(!id||!token)return fail("Project details are missing.");
+ const [s]=await db().query("SELECT id,token,html,title,owner_email,slug,custom_domain FROM sites WHERE id=?",id);
+ if(!s||s.token!==token)return fail("Project not found or access expired.",404);
+ return json({success:true,id:s.id,html:s.html,title:s.title,email:s.owner_email,slug:s.slug||"",customDomain:s.custom_domain||""});
+ }
  if(p==="/api/contact"){const a=["name","email","business","service","message"].map(k=>txt(b,k,k==="message"?4000:200));if(!a[0]||!/^\S+@\S+\.\S+$/.test(a[1])||!a[4])return fail("Enter your name, a valid email and a message.");await db().query("INSERT INTO messages(name,email,business,service,message,created) VALUES(?,?,?,?,?,?)",...a,now());return json({success:true})}
  return fail("API route not found.",404);
  }catch(e){console.error("NOVENT request error",e);return fail("Something went wrong. Please try again.",500)}
