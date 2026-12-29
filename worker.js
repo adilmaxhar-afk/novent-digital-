@@ -98,7 +98,13 @@ export default {async fetch(req,env){
   console.error("AI returned incomplete HTML",provider);
   return fail("NOVENT AI stopped before finishing the website. Try generating again.",502);
  }
- const fixLinks=(html)=>html.replace(/href="(?!https?:|mailto:|tel:|#|javascript:|data:)([^"]+)"/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return 'href="#'+slug+'"';}).replace(/href='(?!https?:|mailto:|tel:|#|javascript:|data:)([^']+)'/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href='#"+slug+"'";}).replace(/target="_top"/gi,'target="_self"').replace(/target='_top'/gi,"target='_self'");
+ const fixLinks=(html)=>{
+  const guard='<script>(()=>{document.addEventListener("click",e=>{const a=e.target.closest("a[href]");if(!a)return;const raw=a.getAttribute("href")||"";if(!raw||/^(#|mailto:|tel:|javascript:|data:)/i.test(raw))return;let u;try{u=new URL(raw,location.href)}catch{return}if(u.origin!==location.origin)return;e.preventDefault();let id=u.hash?decodeURIComponent(u.hash.slice(1)):(u.pathname.split("/").filter(Boolean).pop()||"home").replace(/\\.html?$/i,"");if(id&&document.getElementById(id)){location.hash=encodeURIComponent(id);return}const label=(a.textContent||"").trim().toLowerCase();if(label){const match=[...document.querySelectorAll("section[id],main[id],header[id]")].find(s=>{const t=(s.querySelector("h1,h2,h3")?.textContent||s.id).trim().toLowerCase();return t===label||s.id.toLowerCase()===label.replace(/\\s+/g,"-")});if(match)location.hash=match.id}},true)})();<\\/script>';
+  let out=html.replace(/href=(["'])(?!#|mailto:|tel:|javascript:|data:)([^"']*)\\1/gi,(m,q,v)=>{if(/^https?:\\/\\//i.test(v))return m;const path=v.split(/[?#]/)[0].replace(/^\\.\\//,"").replace(/^\\//,"").replace(/\\.html?$/i,"").replace(/\\/$/,"");const id=path.split("/").filter(Boolean).pop()||"home";return 'href='+q+'#'+id+q});
+  out=out.replace(/<\\/body>/i,guard+"</body>");
+  return out;
+ };
+
  return json({success:true,website:fixLinks(website),provider,model});
  }
  if(p==="/api/image"){
