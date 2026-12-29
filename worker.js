@@ -21,7 +21,7 @@ export default {async fetch(req,env){
  const groqKey=env.GROQ_API_KEY,geminiKey=env.GEMINI_API_KEY;
  let raw="",provider="",model="",groqFailure="";
  if(groqKey){
-  model=String(env.GROQ_MODEL||"llama-3.3-70b-versatile").trim();
+  model=String(env.GROQ_MODEL||"openai/gpt-oss-120b").trim();
   try{
    const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{
     method:"POST",
