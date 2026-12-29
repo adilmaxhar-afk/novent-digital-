@@ -14,14 +14,48 @@ export default {async fetch(req,env){
  if(!post)return fail("POST requests only.",405);if(await limit(p))return fail("Too many requests. Try again shortly.",429);
  const b=await req.json().catch(()=>({}));
  if(p==="/api/generate"){
- const prompt=txt(b,"prompt",5000);if(!prompt)return fail("Describe the website you want.");
- const system="You are NOVENT AI, a senior product designer and expert front-end developer. Return ONLY a complete HTML document. Build a premium, polished, fully responsive website tailored to the brief. Choose an intentional palette, excellent typography, strong layout, realistic copy, accessible components, mobile navigation and meaningful CTAs. Include relevant sections, not a generic template. Use inline CSS and vanilla JS only; no frameworks, external scripts, stylesheets, lorem ipsum, fake integrations or dead buttons. Internal navigation MUST use same-document hash anchors (#about, #services, #contact etc), NEVER relative routes such as /services or /about. External links use target=_blank and rel=noopener noreferrer. Forms should show a demo success state. Use attractive CSS image panels instead of hotlinked stock images. Return full HTML from doctype to closing html, no markdown.";
- let r;try{r=await env.AI.run(env.AI_MODEL||"@cf/openai/gpt-oss-20b",{messages:[{role:"system",content:system},{role:"user",content:"Create this website:\n"+prompt}],max_tokens:10000,temperature:0.7})}catch(e){console.error("AI model error",e);return fail("NOVENT AI could not reach its model. Check Workers AI binding and model availability.",503)}
- const website=String(r&& (r.response||r.result)||"").replace(/^\x60\x60\x60(?:html)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"").trim();
- if(!/<html/i.test(website)||!/<\/html>/i.test(website))return fail("The AI returned incomplete website code. Try a more specific brief.",502);
- const fixLinks=(html)=>html.replace(/href="(?!https?:|mailto:|tel:|#|javascript:|data:)([^"]+)"/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return 'href="#'+slug+'"';}).replace(/href='(?!https?:|mailto:|tel:|#|javascript:|data:)([^']+)'/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href='#"+slug+"'";}).replace(/target="_top"/gi,'target="_self"').replace(/target='_top'/gi,"target='_self'");
- const safeWebsite=fixLinks(website);
-  return json({success:true,website:safeWebsite});
+ const prompt=txt(b,"prompt",5000);
+ if(!prompt)return fail("Describe the website you want.");
+ const apiKey=env.GEMINI_API_KEY;
+ if(!apiKey)return fail("Gemini is not configured on this Worker. Add GEMINI_API_KEY as a Secret in this Worker’s Settings → Variables and Secrets.",503);
+ const model=String(env.GEMINI_MODEL||"gemini-2.5-flash").trim();
+ const system="You are NOVENT AI, an expert web design agency and senior front-end engineer. Create a complete, polished, distinctive, production-quality website from the user's brief. Return ONLY a complete HTML document beginning with <!doctype html> and ending with </html>; no Markdown fences or explanation. DESIGN: create a strong visual identity tailored to the business, deliberate colour palette, premium typography, generous spacing, refined cards, subtle motion, strong hero, clear hierarchy, excellent responsive mobile layout and accessible contrast. CONTENT: write realistic, specific copy; include all relevant pages/sections requested, useful navigation, calls to action, services/products, about, contact and footer as appropriate. NAVIGATION: build this as one self-contained multi-section website; every internal link MUST use hash anchors to IDs that exist in the document (for example #home, #about, #services, #contact). Never use relative URLs such as /services, /about, /contact or links to the NOVENT host. Add working mobile menu behavior and smooth scrolling. FUNCTIONALITY: implement interactions in vanilla JavaScript; no dead buttons, no fake payment/booking integrations, no external JS frameworks or CSS libraries. Contact forms must clearly say they are a demo form and show a local success message without claiming to send data. IMAGES: use attractive image placeholders made with CSS gradients and layouts, or safe images from images.unsplash.com with descriptive photo query parameters; do not invent local asset paths. TECHNICAL: include all CSS and JS inline, semantic HTML, responsive breakpoints, keyboard-friendly controls, SEO title and description. Avoid lorem ipsum and generic template filler. Return the full document only.";
+ let response;
+ try{
+  response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+   method:"POST",
+   headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
+   body:JSON.stringify({
+    systemInstruction:{parts:[{text:system}]},
+    contents:[{role:"user",parts:[{text:"Create this website brief as a complete website. Business brief:\\n"+prompt}]}],
+    generationConfig:{temperature:0.8,topP:0.9,maxOutputTokens:8192}
+   }),
+   signal:AbortSignal.timeout(90000)
+  });
+ }catch(e){
+  console.error("Gemini network/timeout error",String(e));
+  return fail("NOVENT AI could not reach Gemini. Please try again in a moment.",503);
+ }
+ const payload=await response.json().catch(()=>null);
+ if(!response.ok){
+  const googleMessage=payload?.error?.message||"Gemini request failed.";
+  console.error("Gemini API error",response.status,googleMessage);
+  if(response.status===400||response.status===401)return fail("Gemini rejected the request or API key. Check that the Cloudflare secret contains a valid Gemini API key.",502);
+  if(response.status===403)return fail("Gemini access was denied. Check the API key's project restrictions and Gemini API access.",502);
+  if(response.status===404)return fail("The configured Gemini model was not found. Check GEMINI_MODEL in Worker variables.",502);
+  if(response.status===429)return fail("Gemini's request or usage limit has been reached. Check your Google AI Studio usage and try again later.",429);
+  return fail("Gemini is temporarily unavailable. Please try again later.",503);
+ }
+ const parts=payload?.candidates?.[0]?.content?.parts||[];
+ const raw=parts.map(part=>typeof part.text==="string"?part.text:"").join("\\n").trim();
+ const website=raw.replace(/^\x60\x60\x60(?:html)?\\s*/i,"").replace(/\\s*\x60\x60\x60$/,"").trim();
+ if(!/<html\\b/i.test(website)||!/<\\/html>/i.test(website)){
+  const reason=payload?.promptFeedback?.blockReason;
+  console.error("Gemini returned no complete HTML",reason||"no block reason");
+  return fail(reason?"Gemini could not process that website brief. Try changing the wording.":"Gemini returned an incomplete website. Try a more detailed brief.",502);
+ }
+ const fixLinks=(html)=>html.replace(/href="(?!https?:|mailto:|tel:|#|javascript:|data:)([^"]+)"/gi,(_m,target)=>{const clean=target.trim().replace(/^\\.\\//,"").replace(/^\\//,"").replace(/\\.html?$/i,"").replace(/\\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return 'href="#'+slug+'"';}).replace(/href='(?!https?:|mailto:|tel:|#|javascript:|data:)([^']+)'/gi,(_m,target)=>{const clean=target.trim().replace(/^\\.\\//,"").replace(/^\\//,"").replace(/\\.html?$/i,"").replace(/\\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href='#"+slug+"'";}).replace(/target="_top"/gi,'target="_self"').replace(/target='_top'/gi,"target='_self'");
+ return json({success:true,website:fixLinks(website),provider:"Gemini",model});
  }
  if(p==="/api/image"){
  const prompt=txt(b,"prompt",1200);if(!prompt)return fail("Describe the image you want.");
