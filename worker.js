@@ -27,7 +27,7 @@ export default {async fetch(req,env){
    headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
    body:JSON.stringify({
     systemInstruction:{parts:[{text:system}]},
-    contents:[{role:"user",parts:[{text:"Create this website brief as a complete website. Business brief:\\n"+prompt}]}],
+    contents:[{role:"user",parts:[{text:"Create this website brief as a complete website. Business brief:\n"+prompt}]}],
     generationConfig:{temperature:0.8,topP:0.9,maxOutputTokens:8192}
    }),
    signal:AbortSignal.timeout(90000)
@@ -47,14 +47,14 @@ export default {async fetch(req,env){
   return fail("Gemini is temporarily unavailable. Please try again later.",503);
  }
  const parts=payload?.candidates?.[0]?.content?.parts||[];
- const raw=parts.map(part=>typeof part.text==="string"?part.text:"").join("\\n").trim();
- const website=raw.replace(/^\x60\x60\x60(?:html)?\\s*/i,"").replace(/\\s*\x60\x60\x60$/,"").trim();
- if(!/<html\\b/i.test(website)||!/<\\/html>/i.test(website)){
+ const raw=parts.map(part=>typeof part.text==="string"?part.text:"").join("\n").trim();
+ const website=raw.replace(/^\x60\x60\x60(?:html)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"").trim();
+ if(!/<html\b/i.test(website)||!/<\/html>/i.test(website)){
   const reason=payload?.promptFeedback?.blockReason;
   console.error("Gemini returned no complete HTML",reason||"no block reason");
   return fail(reason?"Gemini could not process that website brief. Try changing the wording.":"Gemini returned an incomplete website. Try a more detailed brief.",502);
  }
- const fixLinks=(html)=>html.replace(/href="(?!https?:|mailto:|tel:|#|javascript:|data:)([^"]+)"/gi,(_m,target)=>{const clean=target.trim().replace(/^\\.\\//,"").replace(/^\\//,"").replace(/\\.html?$/i,"").replace(/\\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return 'href="#'+slug+'"';}).replace(/href='(?!https?:|mailto:|tel:|#|javascript:|data:)([^']+)'/gi,(_m,target)=>{const clean=target.trim().replace(/^\\.\\//,"").replace(/^\\//,"").replace(/\\.html?$/i,"").replace(/\\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href='#"+slug+"'";}).replace(/target="_top"/gi,'target="_self"').replace(/target='_top'/gi,"target='_self'");
+ const fixLinks=(html)=>html.replace(/href="(?!https?:|mailto:|tel:|#|javascript:|data:)([^"]+)"/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return 'href="#'+slug+'"';}).replace(/href='(?!https?:|mailto:|tel:|#|javascript:|data:)([^']+)'/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href='#"+slug+"'";}).replace(/target="_top"/gi,'target="_self"').replace(/target='_top'/gi,"target='_self'");
  return json({success:true,website:fixLinks(website),provider:"Gemini",model});
  }
  if(p==="/api/image"){
