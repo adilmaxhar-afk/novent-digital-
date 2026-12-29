@@ -28,7 +28,7 @@ export default {async fetch(req,env){
    body:JSON.stringify({
     systemInstruction:{parts:[{text:system}]},
     contents:[{role:"user",parts:[{text:"Create this website brief as a complete website. Business brief:\n"+prompt}]}],
-    generationConfig:{temperature:0.8,topP:0.9,maxOutputTokens:8192}
+    generationConfig:{temperature:0.65,topP:0.9,maxOutputTokens:16384}
    }),
    signal:AbortSignal.timeout(90000)
   });
@@ -47,12 +47,37 @@ export default {async fetch(req,env){
   return fail("Gemini is temporarily unavailable. Please try again later.",503);
  }
  const parts=payload?.candidates?.[0]?.content?.parts||[];
- const raw=parts.map(part=>typeof part.text==="string"?part.text:"").join("\n").trim();
- const website=raw.replace(/^\x60\x60\x60(?:html)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"").trim();
+ let raw=parts.map(part=>typeof part.text==="string"?part.text:"").join("\n").trim();
+ const stripFences=(value)=>value.replace(/^```(?:html)?\s*/i,"").replace(/\s*```$/,"").trim();
+ let website=stripFences(raw);
  if(!/<html\b/i.test(website)||!/<\/html>/i.test(website)){
-  const reason=payload?.promptFeedback?.blockReason;
-  console.error("Gemini returned no complete HTML",reason||"no block reason");
-  return fail(reason?"Gemini could not process that website brief. Try changing the wording.":"Gemini returned an incomplete website. Try a more detailed brief.",502);
+  const finishReason=payload?.candidates?.[0]?.finishReason||"UNKNOWN";
+  console.warn("Gemini output incomplete; attempting continuation",finishReason);
+  try{
+   const continuation=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
+    body:JSON.stringify({
+     contents:[
+      {role:"user",parts:[{text:"Create a complete, concise, polished, responsive single-file HTML website for this brief: "+prompt}]},
+      {role:"model",parts:[{text:raw}]},
+      {role:"user",parts:[{text:"Continue exactly from where you stopped. Output only the remaining HTML source, no Markdown fences or explanation. Finish all open tags, include the closing body and html tags. Do not restart the document."}]}
+     ],
+     generationConfig:{temperature:0.45,maxOutputTokens:16384}
+    }),
+    signal:AbortSignal.timeout(90000)
+   });
+   const continued=await continuation.json().catch(()=>null);
+   if(continuation.ok){
+    const extra=(continued?.candidates?.[0]?.content?.parts||[]).map(part=>typeof part.text==="string"?part.text:"").join("\n").trim();
+    raw=raw+"\n"+extra;
+    website=stripFences(raw);
+   }else console.error("Gemini continuation failed",continuation.status,continued?.error?.message||"");
+  }catch(e){console.error("Gemini continuation request failed",String(e));}
+ }
+ if(!/<html\b/i.test(website)||!/<\/html>/i.test(website)){
+  console.error("Gemini returned incomplete HTML after continuation",payload?.candidates?.[0]?.finishReason||"UNKNOWN");
+  return fail("Gemini stopped before finishing the website. Try generating again.",502);
  }
  const fixLinks=(html)=>html.replace(/href="(?!https?:|mailto:|tel:|#|javascript:|data:)([^"]+)"/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return 'href="#'+slug+'"';}).replace(/href='(?!https?:|mailto:|tel:|#|javascript:|data:)([^']+)'/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href='#"+slug+"'";}).replace(/target="_top"/gi,'target="_self"').replace(/target='_top'/gi,"target='_self'");
  return json({success:true,website:fixLinks(website),provider:"Gemini",model});
