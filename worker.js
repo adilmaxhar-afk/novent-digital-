@@ -16,6 +16,8 @@ export default {async fetch(req,env){
  if(p==="/api/generate"){
  const prompt=txt(b,"prompt",5000);
  if(!prompt)return fail("Describe the website you want.");
+ const system = "You are NOVENT AI, an expert web designer and senior front-end developer. Return ONLY one complete HTML document, from <!doctype html> to </html>, with all CSS and JavaScript inline. Create a premium, distinctive, responsive website based on the user's brief. Use a deliberate brand palette, excellent typography, strong visual hierarchy, polished spacing, mobile navigation, accessible contrast, meaningful realistic copy, and relevant sections. Use semantic HTML. Every navigation link must point to a real section ID using hash links. Make buttons and menus functional. Do not use external frameworks. Contact forms should show a clear demo success message without pretending to send data. Avoid lorem ipsum. Keep the output concise enough to finish within the token limit.";
+
  const groqKey=env.GROQ_API_KEY,geminiKey=env.GEMINI_API_KEY;
  let raw="",provider="",model="",groqFailure="";
  if(groqKey){
@@ -72,7 +74,7 @@ export default {async fetch(req,env){
    }
   }catch(e){console.error("Gemini fallback request failed",String(e));}
  }
- if(!raw)return fail(groqKey?"NOVENT AI could not generate the website with Groq or Gemini. Please try again shortly.":"Add GROQ_API_KEY or GEMINI_API_KEY to enable website generation.",503);
+ if(!raw)return fail("Generation providers failed. Groq: "+(groqFailure||"no successful response")+". Gemini fallback: check Cloudflare Worker logs for the exact error.",503);
  const stripFences=value=>value.replace(/^```(?:html)?\s*/i,"").replace(/\s*```$/,"").trim();
  let website=stripFences(raw);
  if(!/<html\b/i.test(website)||!/<\/html>/i.test(website)){
@@ -97,7 +99,7 @@ export default {async fetch(req,env){
   return fail("NOVENT AI stopped before finishing the website. Try generating again.",502);
  }
  const fixLinks=(html)=>html.replace(/href="(?!https?:|mailto:|tel:|#|javascript:|data:)([^"]+)"/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return 'href="#'+slug+'"';}).replace(/href='(?!https?:|mailto:|tel:|#|javascript:|data:)([^']+)'/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href='#"+slug+"'";}).replace(/target="_top"/gi,'target="_self"').replace(/target='_top'/gi,"target='_self'");
- return json({success:true,website:fixLinks(website),provider:"Gemini",model});
+ return json({success:true,website:fixLinks(website),provider,model});
  }
  if(p==="/api/image"){
  const prompt=txt(b,"prompt",1200);if(!prompt)return fail("Describe the image you want.");
