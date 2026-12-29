@@ -16,68 +16,85 @@ export default {async fetch(req,env){
  if(p==="/api/generate"){
  const prompt=txt(b,"prompt",5000);
  if(!prompt)return fail("Describe the website you want.");
- const apiKey=env.GEMINI_API_KEY;
- if(!apiKey)return fail("Gemini is not configured on this Worker. Add GEMINI_API_KEY as a Secret in this Worker’s Settings → Variables and Secrets.",503);
- const model=String(env.GEMINI_MODEL||"gemini-3.5-flash-lite").trim();
- const system="You are NOVENT AI, an expert web design agency and senior front-end engineer. Create a complete, polished, distinctive, production-quality website from the user's brief. Return ONLY a complete HTML document beginning with <!doctype html> and ending with </html>; no Markdown fences or explanation. DESIGN: create a strong visual identity tailored to the business, deliberate colour palette, premium typography, generous spacing, refined cards, subtle motion, strong hero, clear hierarchy, excellent responsive mobile layout and accessible contrast. CONTENT: write realistic, specific copy; include all relevant pages/sections requested, useful navigation, calls to action, services/products, about, contact and footer as appropriate. NAVIGATION: build this as one self-contained multi-section website; every internal link MUST use hash anchors to IDs that exist in the document (for example #home, #about, #services, #contact). Never use relative URLs such as /services, /about, /contact or links to the NOVENT host. Add working mobile menu behavior and smooth scrolling. FUNCTIONALITY: implement interactions in vanilla JavaScript; no dead buttons, no fake payment/booking integrations, no external JS frameworks or CSS libraries. Contact forms must clearly say they are a demo form and show a local success message without claiming to send data. IMAGES: use attractive image placeholders made with CSS gradients and layouts, or safe images from images.unsplash.com with descriptive photo query parameters; do not invent local asset paths. TECHNICAL: include all CSS and JS inline, semantic HTML, responsive breakpoints, keyboard-friendly controls, SEO title and description. Avoid lorem ipsum and generic template filler. Return the full document only.";
- let response;
- try{
-  response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
-   method:"POST",
-   headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
-   body:JSON.stringify({
-    systemInstruction:{parts:[{text:system}]},
-    contents:[{role:"user",parts:[{text:"Create this website brief as a complete website. Business brief:\n"+prompt}]}],
-    generationConfig:{temperature:0.65,topP:0.9,maxOutputTokens:16384}
-   }),
-   signal:AbortSignal.timeout(90000)
-  });
- }catch(e){
-  console.error("Gemini network/timeout error",String(e));
-  return fail("NOVENT AI could not reach Gemini. Please try again in a moment.",503);
- }
- const payload=await response.json().catch(()=>null);
- if(!response.ok){
-  const googleMessage=payload?.error?.message||"Gemini request failed.";
-  console.error("Gemini API error",response.status,googleMessage);
-  if(response.status===400||response.status===401)return fail("Gemini rejected the request or API key. Check that the Cloudflare secret contains a valid Gemini API key.",502);
-  if(response.status===403)return fail("Gemini access was denied. Check the API key's project restrictions and Gemini API access.",502);
-  if(response.status===404)return fail("The configured Gemini model was not found. Check GEMINI_MODEL in Worker variables.",502);
-  if(response.status===429)return fail("Gemini's request or usage limit has been reached. Check your Google AI Studio usage and try again later.",429);
-  return fail("Gemini is temporarily unavailable. Please try again later.",503);
- }
- const parts=payload?.candidates?.[0]?.content?.parts||[];
- let raw=parts.map(part=>typeof part.text==="string"?part.text:"").join("\n").trim();
- const stripFences=(value)=>value.replace(/^```(?:html)?\s*/i,"").replace(/\s*```$/,"").trim();
- let website=stripFences(raw);
- if(!/<html\b/i.test(website)||!/<\/html>/i.test(website)){
-  const finishReason=payload?.candidates?.[0]?.finishReason||"UNKNOWN";
-  console.warn("Gemini output incomplete; attempting continuation",finishReason);
+ const groqKey=env.GROQ_API_KEY,geminiKey=env.GEMINI_API_KEY;
+ let raw="",provider="",model="",groqFailure="";
+ if(groqKey){
+  model=String(env.GROQ_MODEL||"llama-3.3-70b-versatile").trim();
   try{
-   const continuation=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+   const r=await fetch("https://api.groq.com/openai/v1/chat/completions",{
     method:"POST",
-    headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
+    headers:{"Content-Type":"application/json","Authorization":"Bearer "+groqKey},
     body:JSON.stringify({
-     contents:[
-      {role:"user",parts:[{text:"Create a complete, concise, polished, responsive single-file HTML website for this brief: "+prompt}]},
-      {role:"model",parts:[{text:raw}]},
-      {role:"user",parts:[{text:"Continue exactly from where you stopped. Output only the remaining HTML source, no Markdown fences or explanation. Finish all open tags, include the closing body and html tags. Do not restart the document."}]}
+     model,
+     messages:[
+      {role:"system",content:system},
+      {role:"user",content:"Create this website brief as a complete website. Business brief:\n"+prompt}
      ],
-     generationConfig:{temperature:0.45,maxOutputTokens:16384}
+     temperature:0.65,
+     max_completion_tokens:12000
     }),
     signal:AbortSignal.timeout(90000)
    });
-   const continued=await continuation.json().catch(()=>null);
-   if(continuation.ok){
-    const extra=(continued?.candidates?.[0]?.content?.parts||[]).map(part=>typeof part.text==="string"?part.text:"").join("\n").trim();
-    raw=raw+"\n"+extra;
-    website=stripFences(raw);
-   }else console.error("Gemini continuation failed",continuation.status,continued?.error?.message||"");
-  }catch(e){console.error("Gemini continuation request failed",String(e));}
+   const data=await r.json().catch(()=>null);
+   if(!r.ok){
+    groqFailure="Groq API returned "+r.status;
+    console.error("Groq API error",r.status,data?.error?.message||"");
+   }else{
+    raw=String(data?.choices?.[0]?.message?.content||"").trim();
+    if(!raw)groqFailure="Groq returned an empty response";
+    else provider="Groq";
+   }
+  }catch(e){
+   groqFailure="Groq network or timeout error";
+   console.error("Groq request failed",String(e));
+  }
+ }
+ if(!raw&&geminiKey){
+  model=String(env.GEMINI_MODEL||"gemini-2.5-flash").trim();
+  try{
+   const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","x-goog-api-key":geminiKey},
+    body:JSON.stringify({
+     systemInstruction:{parts:[{text:system}]},
+     contents:[{role:"user",parts:[{text:"Create this website brief as a complete website. Business brief:\n"+prompt}]}],
+     generationConfig:{temperature:0.65,topP:0.9,maxOutputTokens:16384}
+    }),
+    signal:AbortSignal.timeout(90000)
+   });
+   const data=await r.json().catch(()=>null);
+   if(!r.ok){
+    console.error("Gemini fallback API error",r.status,data?.error?.message||"");
+    if(!groqFailure)groqFailure="Gemini fallback returned "+r.status;
+   }else{
+    raw=(data?.candidates?.[0]?.content?.parts||[]).map(part=>typeof part.text==="string"?part.text:"").join("\n").trim();
+    provider="Gemini fallback";
+   }
+  }catch(e){console.error("Gemini fallback request failed",String(e));}
+ }
+ if(!raw)return fail(groqKey?"NOVENT AI could not generate the website with Groq or Gemini. Please try again shortly.":"Add GROQ_API_KEY or GEMINI_API_KEY to enable website generation.",503);
+ const stripFences=value=>value.replace(/^```(?:html)?\s*/i,"").replace(/\s*```$/,"").trim();
+ let website=stripFences(raw);
+ if(!/<html\b/i.test(website)||!/<\/html>/i.test(website)){
+  if(provider==="Gemini fallback"){
+   try{
+    const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+     method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":geminiKey},
+     body:JSON.stringify({contents:[
+      {role:"user",parts:[{text:"Create a complete, concise, polished, responsive single-file HTML website for this brief: "+prompt}]},
+      {role:"model",parts:[{text:raw}]},
+      {role:"user",parts:[{text:"Continue exactly from where you stopped. Output only the remaining HTML source, no Markdown fences or explanation. Finish all open tags, include the closing body and html tags. Do not restart the document."}]}
+     ],generationConfig:{temperature:0.45,maxOutputTokens:16384}}),
+     signal:AbortSignal.timeout(90000)
+    });
+    const data=await r.json().catch(()=>null);
+    if(r.ok){const extra=(data?.candidates?.[0]?.content?.parts||[]).map(part=>typeof part.text==="string"?part.text:"").join("\n").trim();website=stripFences(raw+"\n"+extra);}
+   }catch(e){console.error("Gemini continuation failed",String(e));}
+  }
  }
  if(!/<html\b/i.test(website)||!/<\/html>/i.test(website)){
-  console.error("Gemini returned incomplete HTML after continuation",payload?.candidates?.[0]?.finishReason||"UNKNOWN");
-  return fail("Gemini stopped before finishing the website. Try generating again.",502);
+  console.error("AI returned incomplete HTML",provider);
+  return fail("NOVENT AI stopped before finishing the website. Try generating again.",502);
  }
  const fixLinks=(html)=>html.replace(/href="(?!https?:|mailto:|tel:|#|javascript:|data:)([^"]+)"/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return 'href="#'+slug+'"';}).replace(/href='(?!https?:|mailto:|tel:|#|javascript:|data:)([^']+)'/gi,(_m,target)=>{const clean=target.trim().replace(/^\.\//,"").replace(/^\//,"").replace(/\.html?$/i,"").replace(/\/$/,"");const slug=clean.split("/").filter(Boolean).pop()||"home";return "href='#"+slug+"'";}).replace(/target="_top"/gi,'target="_self"').replace(/target='_top'/gi,"target='_self'");
  return json({success:true,website:fixLinks(website),provider:"Gemini",model});
